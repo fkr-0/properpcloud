@@ -2,8 +2,11 @@
 
 Current patch-release candidate: **0.3.2** (`v0.3.2`), dated 2026-11-21.
 Candidate metadata is recorded in [docs/releases/0.3.2.yml](releases/0.3.2.yml).
-This is a local, unpublished candidate; no tag, push, GitHub release, or deployment
-has been performed.
+The annotated tag `v0.3.2` already exists on `origin` and points to commit
+`51ec258b1d966dd7bb6cc562098fce218708b2dc`. The tag is unsigned. No GitHub
+Release page exists for it at the time of this verification. This session did
+not create, move, or push the tag. The verification-documentation update is a
+local commit after the tag and has not been pushed.
 
 ## Verified candidate gates
 
