@@ -13,6 +13,7 @@ seen_idle=0
 seen_terminal=0
 seen_audio_display=0
 seen_force_window=0
+seen_video_disabled=0
 
 for argument in "$@"; do
   case "$argument" in
@@ -34,6 +35,13 @@ for argument in "$@"; do
       ;;
     --force-window=no)
       seen_force_window=$((seen_force_window + 1))
+      ;;
+    --vid=no)
+      if [ "$seen_video_disabled" -ne 0 ]; then
+        echo "properpcloud rejected duplicate video-disable flags" >&2
+        exit 64
+      fi
+      seen_video_disabled=1
       ;;
     --input-ipc-server="$runtime_root"/*)
       if [ "$seen_ipc" -ne 0 ]; then
@@ -57,8 +65,9 @@ done
 
 if [ "$seen_no_config" -ne 1 ] || [ "$seen_ipc" -ne 1 ] || \
    [ "$seen_idle" -ne 1 ] || [ "$seen_terminal" -ne 1 ] || \
-   [ "$seen_audio_display" -ne 1 ] || [ "$seen_force_window" -ne 1 ]; then
-  echo "properpcloud requires deterministic mpv configuration and a private IPC socket" >&2
+   [ "$seen_audio_display" -ne 1 ] || [ "$seen_force_window" -ne 1 ] || \
+   [ "$seen_video_disabled" -ne 1 ]; then
+  echo "properpcloud requires deterministic audio-only mpv configuration and a private IPC socket" >&2
   exit 64
 fi
 

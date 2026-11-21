@@ -74,6 +74,31 @@ class MpvControllerTest {
     }
 
     @Test
+    fun `buffers an early matching start and file-loaded sequence until load reply arrives`() {
+        val gate = MpvLoadEventGate()
+
+        assertFalse(gate.acceptStart(42))
+        assertFalse(gate.acceptFileLoaded())
+        assertTrue(gate.expectEntryId(42))
+        // The controller can complete its readiness future as soon as the reply
+        // reveals that the already-observed events belong to this exact entry.
+        assertTrue(gate.acceptFileLoaded())
+    }
+
+    @Test
+    fun `does not carry early file-loaded state across a different playlist entry`() {
+        val gate = MpvLoadEventGate()
+
+        assertFalse(gate.acceptStart(41))
+        assertFalse(gate.acceptFileLoaded())
+        assertFalse(gate.expectEntryId(42))
+        assertFalse(gate.acceptFileLoaded())
+        assertFalse(gate.acceptStart(41))
+        assertTrue(gate.acceptStart(42))
+        assertTrue(gate.acceptFileLoaded())
+    }
+
+    @Test
     fun `audio track discovery accepts audio-only and audio-video containers but rejects no-audio media`() {
         assertFalse(mpvTrackListHasAudio(JsonParser.parseString("[]").asJsonArray))
         assertFalse(mpvTrackListHasAudio(JsonParser.parseString("[{\"type\":\"video\"}]").asJsonArray))

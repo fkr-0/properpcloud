@@ -46,11 +46,13 @@ class FlatpakMpvHostTest(unittest.TestCase):
             "--terminal=no",
             "--audio-display=no",
             "--force-window=no",
+            "--vid=no",
             "--input-ipc-server={runtime}/properpcloud/mpv.sock",
         )
 
         self.assertEqual(0, process.returncode, process.stderr)
         self.assertTrue(captured.startswith("--host\nmpv\n"))
+        self.assertIn("--vid=no", captured.splitlines())
 
     def test_rejects_host_script_injection(self) -> None:
         process, captured = self.run_wrapper(
@@ -59,6 +61,7 @@ class FlatpakMpvHostTest(unittest.TestCase):
             "--terminal=no",
             "--audio-display=no",
             "--force-window=no",
+            "--vid=no",
             "--input-ipc-server={runtime}/properpcloud/mpv.sock",
             "--script=/tmp/untrusted.lua",
         )
@@ -80,8 +83,28 @@ class FlatpakMpvHostTest(unittest.TestCase):
     def test_rejects_duplicate_private_socket_flags(self) -> None:
         process, captured = self.run_wrapper(
             "--no-config",
+            "--idle=yes",
+            "--terminal=no",
+            "--audio-display=no",
+            "--force-window=no",
+            "--vid=no",
             "--input-ipc-server={runtime}/properpcloud/one.sock",
             "--input-ipc-server={runtime}/properpcloud/two.sock",
+        )
+
+        self.assertEqual(64, process.returncode)
+        self.assertEqual("", captured)
+
+    def test_rejects_duplicate_video_disable_flags(self) -> None:
+        process, captured = self.run_wrapper(
+            "--no-config",
+            "--idle=yes",
+            "--terminal=no",
+            "--audio-display=no",
+            "--force-window=no",
+            "--vid=no",
+            "--vid=no",
+            "--input-ipc-server={runtime}/properpcloud/mpv.sock",
         )
 
         self.assertEqual(64, process.returncode)

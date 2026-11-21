@@ -342,6 +342,21 @@ class PlaybackConnectionTest {
     }
 
     @Test
+    fun transientReadRetryBudgetResetsOnlyAfterPlaybackActuallyStarts() {
+        val gate = BoundedPlaybackRetryGate()
+        val mediaId = "pcloud:file:42"
+
+        assertEquals(listOf(250L, 500L, 1_000L), List(3) { gate.nextDelayMillis(mediaId) })
+        assertNull(gate.nextDelayMillis(mediaId))
+
+        resetReadRetryBudgetOnPlaybackStart(gate, mediaId, isPlaying = false)
+        assertNull(gate.nextDelayMillis(mediaId))
+
+        resetReadRetryBudgetOnPlaybackStart(gate, mediaId, isPlaying = true)
+        assertEquals(250L, gate.nextDelayMillis(mediaId))
+    }
+
+    @Test
     fun failureSkipAdvancesForwardWithoutRepeatWraparound() {
         assertEquals(1, nextQueueIndexAfterFailure(currentIndex = 0, itemCount = 3))
         assertEquals(2, nextQueueIndexAfterFailure(currentIndex = 1, itemCount = 3))

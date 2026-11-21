@@ -137,6 +137,14 @@ internal fun nextQueueIndexAfterFailure(currentIndex: Int, itemCount: Int): Int?
     return (currentIndex + 1).takeIf { it < itemCount }
 }
 
+internal fun resetReadRetryBudgetOnPlaybackStart(
+    gate: BoundedPlaybackRetryGate,
+    mediaId: String,
+    isPlaying: Boolean,
+) {
+    if (isPlaying) gate.reset(mediaId)
+}
+
 internal data class ResolvedMediaItems(
     val items: List<MediaItem>,
     val startIndex: Int,
@@ -249,6 +257,11 @@ class PlaybackService : MediaSessionService() {
             .build()
         player.addListener(
             object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    val mediaId = player.currentMediaItem?.mediaId ?: return
+                    resetReadRetryBudgetOnPlaybackStart(transientReadRetryGate, mediaId, isPlaying)
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     checkpointCurrentProgressAsync()
                     val item = player.currentMediaItem

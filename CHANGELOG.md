@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stream tickets are rejected while the configured mount is offline, including a second mount-state check after the secure file handle is acquired.
 - Public `/health` requests no longer perform synchronous pCloud network probes. A single-flight background probe caches status for 30 seconds and exposes a checking state while the first probe is pending.
 
+### Fixed
+
+- Allow mpv's mandatory `--vid=no` audio-only flag through the Flatpak host-mpv bridge while continuing to reject duplicate and untrusted host arguments.
+- Buffer an early matching `file-loaded` event until the `loadfile` response identifies the expected playlist entry, avoiding false readiness timeouts for fast local or cached media while still rejecting stale entry events.
+
+### Testing
+
+- Flatpak host bridge contract: 5 tests passed; desktop-test passed; linux-ci passed after the bridge and event-readiness fixes.
+
 ### Testing
 
 - Added HTTP regression tests for intermediate-symlink escape and stale stream tickets after mount loss, plus descriptor-level symlink/traversal tests and deterministic single-flight health-cache tests.

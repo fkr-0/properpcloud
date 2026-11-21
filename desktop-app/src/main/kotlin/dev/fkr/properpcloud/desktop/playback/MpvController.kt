@@ -153,7 +153,7 @@ class MpvController(
             val entryId = loadReply?.get("data")?.takeIf { it.isJsonObject }
                 ?.asJsonObject?.get("playlist_entry_id")?.takeUnless { it.isJsonNull }?.asLong
                 ?: throw MpvPlaybackException(MpvFailureKind.UNKNOWN)
-            pending.gate.expectEntryId(entryId)
+            if (pending.gate.expectEntryId(entryId)) pending.ready.complete(Unit)
             val loaded = withTimeoutOrNull(LOAD_READY_TIMEOUT_MILLIS) {
                 pending.ready.await()
                 true
@@ -439,14 +439,23 @@ internal data class PendingMpvLoad(
 internal class MpvLoadEventGate {
     private var expectedEntryId: Long? = null
     private var earlyStartEntryId: Long? = null
+    private var earlyFileLoaded = false
     private var startedEntryId: Long? = null
 
-    /** The loadfile reply is authoritative for the playlist entry created by this load. */
+    /**
+     * The loadfile reply is authoritative for the playlist entry created by this load.
+     * mpv may emit start-file and file-loaded before the command response is read, so
+     * preserve an early matching sequence and report readiness to the caller.
+     */
     @Synchronized
-    fun expectEntryId(entryId: Long) {
+    fun expectEntryId(entryId: Long): Boolean {
         expectedEntryId = entryId
-        if (earlyStartEntryId == entryId) startedEntryId = entryId
+        val matchedEarlyStart = earlyStartEntryId == entryId
+        startedEntryId = entryId.takeIf { matchedEarlyStart }
         earlyStartEntryId = null
+        val ready = matchedEarlyStart && earlyFileLoaded
+        earlyFileLoaded = false
+        return ready
     }
 
     /** start-file carries the playlist_entry_id; stale or unrelated entries are rejected. */
@@ -456,17 +465,26 @@ internal class MpvLoadEventGate {
         val expected = expectedEntryId
         if (expected == null) {
             earlyStartEntryId = entryId
+            earlyFileLoaded = false
             return false
         }
         if (entryId != expected) return false
         startedEntryId = entryId
+        earlyFileLoaded = false
         return true
     }
 
-    /** file-loaded has no entry ID in mpv IPC; it follows the matching start-file event. */
+    /** file-loaded has no entry ID; buffer it only when an early start-file was observed. */
     @Synchronized
-    fun acceptFileLoaded(): Boolean =
-        expectedEntryId != null && startedEntryId == expectedEntryId
+    fun acceptFileLoaded(): Boolean {
+        val expected = expectedEntryId
+        if (expected == null) {
+            if (earlyStartEntryId == null) return false
+            earlyFileLoaded = true
+            return false
+        }
+        return startedEntryId == expected
+    }
 }
 
 internal class MpvPlaybackException(val kind: MpvFailureKind) : IllegalStateException(
