@@ -1,29 +1,34 @@
 # Verification evidence
 
-Current patch-release candidate: **0.3.2** (`v0.3.2`), dated 2026-11-21.
-Candidate metadata is recorded in [docs/releases/0.3.2.yml](releases/0.3.2.yml).
-The annotated tag `v0.3.2` already exists on `origin` and points to commit
-`51ec258b1d966dd7bb6cc562098fce218708b2dc`. The tag is unsigned. No GitHub
-Release page exists for it at the time of this verification. This session did
-not create, move, or push the tag. The verification-documentation update is a
-local commit after the tag and has not been pushed.
+The published version line is **0.3.2** (`v0.3.2`), dated 2026-11-21. Candidate metadata is recorded in [docs/releases/0.3.2.yml](releases/0.3.2.yml).
 
-## Verified candidate gates
+The annotated tag `v0.3.2` exists on `origin` and points to `51ec258b1d966dd7bb6cc562098fce218708b2dc`. It is unsigned; no GitHub Release page exists. The later local commits recorded below are post-tag follow-up fixes and have not been pushed. The tag itself has not been moved or rewritten.
 
-The following commands were rerun against commit `51ec258b1d966dd7bb6cc562098fce218708b2dc`
-on `main`:
+## Post-tag verification at current local HEAD
+
+Current local HEAD: `5f6fd4631659a95c4f37263c1d9f8d98bf4ff2d6` (`fix: close playback review findings`). The following gates were rerun against this tree:
 
 | Gate | Result | Scope |
 |---|---|---|
-| `make release-check` | PASS | 14 YAML specs, 21 requirements, 22 use cases, 139 host tests, version metadata `0.3.2` |
-| `make ci` | PASS | Documentation build (59 pages), JVM/Robolectric tests, Android lint, debug APK assembly, desktop distribution |
-| `make linux-ci` | PASS | Desktop tests, mpv/WebM smoke, crash recovery, local-tag recovery, MPRIS, locked-keyring, accessibility |
-| `git diff --check` | PASS | No whitespace errors in the release commit |
+| `make release-check` | PASS | 14 YAML specs, 21 requirements, 22 use cases, 140 host tests, version metadata `0.3.2` |
+| `make ci` | PASS | 98 Gradle actions, Android/JVM/Robolectric tests, lint, debug APK assembly, desktop distribution, docs build (59 pages) |
+| `make linux-ci` | PASS | Desktop tests, Flatpak host wrapper tests, mpv/WebM smoke, crash/local-tag recovery, MPRIS, keyring, accessibility |
+| `:server:test` | PASS | 20 server tests, 0 failures/errors/skips, including secure path traversal, offline mount, and single-flight health probe |
+| `PlaybackConnectionTest` + `PlayerRegistryTest` | PASS | 24 + 6 Robolectric tests, 0 failures/errors/skips |
+| `tests/test_flatpak_mpv_host.py` | PASS | 5 tests, including the required `--vid=no` bridge contract |
+| `git diff --check` | PASS | No whitespace errors in the post-tag commits |
 
-The CI Gradle configuration requires the optional `ANDROID_KEYSTORE_FILE` path
-to exist even for debug-only verification. The local gates therefore used an
-empty, disposable placeholder file inside the ignored workspace cache. It was
-removed after each run. No signing credentials were supplied or used.
+The CI Gradle configuration requires the optional `ANDROID_KEYSTORE_FILE` path to exist even for debug-only verification. Local gates used an empty, disposable placeholder file inside ignored `.cache`; it was removed after each run. No signing credentials were supplied or used.
+
+## Post-tag security follow-ups now closed
+
+Commit `f97437d` hardens all three server findings recorded in the original candidate manifest:
+
+- **Intermediate symlink TOCTOU:** stream files are opened relative to held `SecureDirectoryStream` descriptors with `NOFOLLOW_LINKS` for root components, intermediate directories and the final file. Providers without this capability fail closed.
+- **Offline mount:** stream tickets are rejected while the configured mount is offline, with a second mount-state check after secure file acquisition and before the response body is sent.
+- **Health probe amplification:** `/health` returns cached state immediately and schedules at most one background pCloud probe per 30-second TTL.
+
+These fixes are post-tag `Unreleased` changes; they are not part of the already-existing `v0.3.2` tag.
 
 ## Toolchain
 
@@ -39,14 +44,12 @@ toolchain_image_id: sha256:0a81fd689f3ef449c549f6dbc9e9727dd5f818b2859fb38a4ed64
 media3: 1.10.1
 ```
 
-## Capability limits and outstanding qualification
+## Capability limits and remaining external qualification
 
 - **Android WebM:** extension/MIME recognition and Media3 container admission are covered by tests. Actual decoder availability remains device- and codec-specific; no physical Android device matrix was run.
 - **Android video:** not supported or claimed. The app has no video-rendering surface.
-- **Linux WebM/Matroska:** the smoke qualifies host mpv 0.41.0 with generated Opus audio in WebM, MKA, and MKV, including an audio/video MKV with video suppressed. It does not establish support for every codec or every Flatpak/AppImage runtime.
-- **Live pCloud:** protected US/EU account flows, live signed-link expiry, and provider-side range behavior were not tested in this run.
-- **Server security follow-ups:** the separate review findings for intermediate-symlink TOCTOU, offline-mount stream access, and unauthenticated health-probe amplification remain open; they are recorded as follow-up risks in the release manifest.
+- **Linux WebM/Matroska:** the smoke qualifies host mpv 0.41.0 with generated Opus audio in WebM, MKA and MKV, including an audio/video MKV with video suppressed. It does not establish support for every codec or every Flatpak/AppImage runtime.
+- **Live pCloud:** protected US/EU account flows, live signed-link expiry and provider-side range behavior were not tested in this run.
 - **Release signing:** no stable Android release signing authority was available or used. The verified APK assembly is debug-only; no publishable release artifact was generated.
 
-Release promotion still requires the maintainer's normal signing and publication authority,
-plus any desired physical-device and live-provider qualification.
+Release promotion still requires maintainer signing and publication authority, plus any desired physical-device and live-provider qualification.
