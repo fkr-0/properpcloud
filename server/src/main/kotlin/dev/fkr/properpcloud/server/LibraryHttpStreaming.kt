@@ -3,7 +3,7 @@ package dev.fkr.properpcloud.server
 import java.io.EOFException
 import java.io.OutputStream
 import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
+import java.nio.channels.SeekableByteChannel
 
 internal class RangeNotSatisfiableException(message: String) : IllegalArgumentException(message)
 
@@ -38,7 +38,7 @@ internal fun parseByteRange(header: String?, size: Long): LongRange? {
  * Copies exactly [count] bytes. A shorter source is an I/O failure, not a
  * successful shorter response: callers have already advertised that length.
  */
-internal fun copyBounded(channel: FileChannel, output: OutputStream, count: Long) {
+internal fun copyBounded(channel: SeekableByteChannel, output: OutputStream, count: Long) {
     require(count >= 0) { "copy count must not be negative" }
     var remaining = count
     val buffer = ByteBuffer.allocate(64 * 1024)

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Stream reads now open every mount-root, intermediate-directory, and final-file component through descriptor-relative `SecureDirectoryStream` operations with `NOFOLLOW_LINKS`; providers without that capability fail closed instead of falling back to check-then-open path access.
+- Stream tickets are rejected while the configured mount is offline, including a second mount-state check after the secure file handle is acquired.
+- Public `/health` requests no longer perform synchronous pCloud network probes. A single-flight background probe caches status for 30 seconds and exposes a checking state while the first probe is pending.
+
+### Testing
+
+- Added HTTP regression tests for intermediate-symlink escape and stale stream tickets after mount loss, plus descriptor-level symlink/traversal tests and deterministic single-flight health-cache tests.
+- Server test suite: 20 tests passed, 0 failures, 0 errors, 0 skipped.
+
+
 ## [0.3.2] - 2026-11-21
 
 ### Added

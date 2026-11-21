@@ -6,11 +6,10 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.net.URLDecoder
-import java.nio.channels.FileChannel
+import java.io.IOException
+import java.nio.channels.SeekableByteChannel
+import java.nio.file.AccessDeniedException
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.nio.file.LinkOption
-import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Duration
@@ -34,6 +33,8 @@ class LibraryHttpServer(
     private val requestExecutor = Executors.newCachedThreadPool { runnable -> Thread(runnable, "properpcloud-http").apply { isDaemon = true } }
     private val scanExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "properpcloud-library-scan").apply { isDaemon = true } }
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable -> Thread(runnable, "properpcloud-library-scheduler").apply { isDaemon = true } }
+    private val healthExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "properpcloud-health-probe").apply { isDaemon = true } }
+    private val pCloudHealthProbe = pCloud?.let { CachedHealthProbe(30_000L, healthExecutor, it::health) }
     private val scanRunning = AtomicBoolean(false)
     private val tickets = ConcurrentHashMap<String, StreamTicket>()
     private val secureRandom = SecureRandom()
@@ -105,7 +106,16 @@ class LibraryHttpServer(
         val status = repository.status()
         val mountOnline = mountState.isOnline()
         val pCloudConfigured = pCloud != null
-        val pCloudOnline = pCloud?.health() ?: false
+        // Public health requests stay cheap: cached state returns immediately,
+        // and at most one provider probe runs in the background per TTL.
+        val cachedPCloudHealth = pCloudHealthProbe?.current()
+        val pCloudOnline = cachedPCloudHealth == true
+        val pCloudProbeState = when {
+            !pCloudConfigured -> "not_configured"
+            cachedPCloudHealth == null -> "checking"
+            cachedPCloudHealth -> "online"
+            else -> "offline"
+        }
         val fullyOnline = mountOnline && pCloudOnline
         json(
             exchange,
@@ -115,6 +125,7 @@ class LibraryHttpServer(
                 "mountOnline" to mountOnline,
                 "pcloudConfigured" to pCloudConfigured,
                 "pcloudOnline" to pCloudOnline,
+                "pcloudProbeState" to pCloudProbeState,
                 "catalogState" to status.state,
                 "generation" to status.generation,
             ),
@@ -170,18 +181,42 @@ class LibraryHttpServer(
     }
 
     private fun stream(exchange: HttpExchange) {
+        // A valid ticket must not expose the ordinary backing directory after mount loss.
+        if (!mountState.isOnline()) {
+            return json(exchange, 503, mapOf("error" to "mounted_library_offline"))
+        }
         val token = exchange.requestURI.path.removePrefix("/stream/")
+        if (!token.matches(Regex("[A-Za-z0-9_-]{43}"))) {
+            return json(exchange, 404, mapOf("error" to "stream_ticket_expired"))
+        }
         val ticket = tickets[token]
         if (ticket == null || ticket.expiresAtEpochMillis < System.currentTimeMillis()) {
             tickets.remove(token)
             return json(exchange, 404, mapOf("error" to "stream_ticket_expired"))
         }
         val entry = repository.findByNodeId(ticket.nodeId) ?: return json(exchange, 404, mapOf("error" to "not_found"))
-        val root = config.mountRoot.toAbsolutePath().normalize()
-        val file = root.resolve(entry.path).normalize()
-        require(file.startsWith(root)) { "catalog path escaped mount root" }
-        require(Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(file)) { "catalog file unavailable" }
-        val size = Files.size(file)
+        val channel = try {
+            SecureLibraryFileAccess.openRead(config.mountRoot, entry.path)
+        } catch (_: SecureFileAccessUnavailableException) {
+            return json(exchange, 503, mapOf("error" to "secure_file_access_unavailable"))
+        } catch (_: AccessDeniedException) {
+            return json(exchange, 403, mapOf("error" to "stream_forbidden"))
+        } catch (_: IOException) {
+            // Missing files, non-directory components, and symlinks all fail closed.
+            return json(exchange, 404, mapOf("error" to "catalog_file_unavailable"))
+        }
+        channel.use { secureChannel ->
+            // Close the probe/open race: if the mount disappeared while the secure
+            // descriptor was being acquired, do not stream from the backing directory.
+            if (!mountState.isOnline()) {
+                return json(exchange, 503, mapOf("error" to "mounted_library_offline"))
+            }
+            streamOpened(exchange, entry, secureChannel)
+        }
+    }
+
+    private fun streamOpened(exchange: HttpExchange, entry: CatalogEntry, channel: SeekableByteChannel) {
+        val size = channel.size()
         val range = try {
             parseByteRange(exchange.requestHeaders.getFirst("Range"), size)
         } catch (_: RangeNotSatisfiableException) {
@@ -204,10 +239,8 @@ class LibraryHttpServer(
             return
         }
         exchange.sendResponseHeaders(if (range == null) 200 else 206, length)
-        FileChannel.open(file, StandardOpenOption.READ).use { channel ->
-            channel.position(start)
-            copyBounded(channel, exchange.responseBody, length)
-        }
+        channel.position(start)
+        copyBounded(channel, exchange.responseBody, length)
     }
 
     private fun authenticated(exchange: HttpExchange, action: () -> Unit) {
@@ -254,6 +287,7 @@ class LibraryHttpServer(
         scheduler.shutdownNow()
         scanExecutor.shutdownNow()
         requestExecutor.shutdownNow()
+        healthExecutor.shutdownNow()
         apiToken?.fill(0)
     }
 
@@ -261,5 +295,6 @@ class LibraryHttpServer(
 
     private companion object {
         const val STREAM_TICKET_TTL_MILLIS = 5 * 60 * 1000L
+        const val PCLOUD_HEALTH_TTL_MILLIS = 30_000L
     }
 }
