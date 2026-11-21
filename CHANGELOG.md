@@ -28,6 +28,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated dependency and GitHub Actions pins through the ten reviewed dependency PRs (#21–#30), including SQLite JDBC 3.54.1.0 and dbus-java 5.2.2.
 - Hardened mpv IPC load readiness with playlist-entry correlation, bounded load waits, typed codec/container/network errors, and stable resume-seek behavior.
 
+### Testing
+
+- `make release-check` passed: 14 YAML specifications, 21 requirements, 22 use cases, and 139 host contract tests.
+- `make ci` passed: documentation build (59 pages), Android/JVM/Robolectric tests, Android lint, debug APK assembly, and desktop distribution.
+- `make linux-ci` passed: desktop tests, mpv/WebM smoke, crash and local-tag recovery, MPRIS, locked-keyring, and accessibility checks.
+- Release gates used an empty temporary keystore-path placeholder only because Gradle validates the optional path during configuration; no signing key or publishable release APK was produced.
+
+
 ## [0.3.1] - 2026-11-01
 
 ### Fixed

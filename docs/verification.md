@@ -1,105 +1,49 @@
 # Verification evidence
 
-Current release candidate: `0.1.0` on 2026-08-02.
+Current patch-release candidate: **0.3.2** (`v0.3.2`), dated 2026-11-21.
+Candidate metadata is recorded in [docs/releases/0.3.2.yml](releases/0.3.2.yml).
+This is a local, unpublished candidate; no tag, push, GitHub release, or deployment
+has been performed.
 
-Machine-readable release evidence is stored in:
+## Verified candidate gates
 
-- `docs/releases/0.0.1.yml`
-- `docs/releases/0.1.0.yml`
+The following commands were rerun against commit `51ec258b1d966dd7bb6cc562098fce218708b2dc`
+on `main`:
 
-## Complete release gate
+| Gate | Result | Scope |
+|---|---|---|
+| `make release-check` | PASS | 14 YAML specs, 21 requirements, 22 use cases, 139 host tests, version metadata `0.3.2` |
+| `make ci` | PASS | Documentation build (59 pages), JVM/Robolectric tests, Android lint, debug APK assembly, desktop distribution |
+| `make linux-ci` | PASS | Desktop tests, mpv/WebM smoke, crash recovery, local-tag recovery, MPRIS, locked-keyring, accessibility |
+| `git diff --check` | PASS | No whitespace errors in the release commit |
 
-```text
-make ci
-
-spec: validated 10 documents, 17 requirements, and 13 use cases
-release: version=0.1.0 tag=v0.1.0 metadata=ok
-BUILD SUCCESSFUL in 39s
-192 actionable tasks
-```
-
-The same tree passes `git diff --check`.
-
-## Tests
-
-```yaml
-suites: 8
-tests: 21
-failures: 0
-errors: 0
-skipped: 0
-```
-
-Covered behavior includes:
-
-- natural filename and disc/track sorting;
-- pCloud file/folder identity and accepted regional hosts;
-- atomic queue replacement, play-next, append, reorder, removal, and selection;
-- recursive folder traversal, omissions, and previous-queue preservation;
-- progress completion and smart rewind;
-- deterministic demo folders and generated valid WAV media;
-- DataStore queue/progress round trips without signed-link persistence;
-- compact Compose navigation, library rendering, and OAuth settings controls.
-
-## Lint
-
-Android lint completes with:
-
-```yaml
-errors: 0
-warnings: 0
-informational:
-  NewerVersionAvailable: 1
-  OldTargetApi: 1
-```
-
-The informational target notice is intentional: current AndroidX is compiled
-against API 37 while runtime behavior remains targeted to stable API 36 until
-the Android 17 compatibility matrix is completed.
+The CI Gradle configuration requires the optional `ANDROID_KEYSTORE_FILE` path
+to exist even for debug-only verification. The local gates therefore used an
+empty, disposable placeholder file inside the ignored workspace cache. It was
+removed after each run. No signing credentials were supplied or used.
 
 ## Toolchain
 
 ```yaml
-Java: Eclipse Temurin 21
-Gradle: 9.8.0
-Android_Gradle_Plugin: 9.5.1
+java: Eclipse Temurin 21
+gradle_wrapper: 9.8.0
+android_gradle_plugin: 9.5.1
 compile_sdk: 37
 target_sdk: 36
 build_tools: 37.0.0
+toolchain_image: properpcloud/android-build:2026.08
 toolchain_image_id: sha256:0a81fd689f3ef449c549f6dbc9e9727dd5f818b2859fb38a4ed6432d332b5b72
-Gradle_wrapper_sha256: 238e777fcddd7e34f9708186085def2abd6e08e658505b38718d79d74c21abd5
-Android_tools_sha256: 4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583
-Robolectric_runtime_sha256: 16f1f751643d1d3d5592008846bbdfc1e57cff15e6ec303d26584de3b6ac25ec
+media3: 1.10.1
 ```
 
-## APK
+## Capability limits and outstanding qualification
 
-```yaml
-path: app/build/outputs/apk/debug/app-debug.apk
-package: dev.fkr.properpcloud.app
-version_code: 1000
-version_name: 0.1.0
-minimum_sdk: 26
-compile_sdk: 37
-target_sdk: 36
-size_bytes: 23822451
-sha256: c24832c85b9e0c57f7579a0ed4a46e28ee5e403b8a3bf6b54dddd66ba1440558
-signing: Android debug key
-```
+- **Android WebM:** extension/MIME recognition and Media3 container admission are covered by tests. Actual decoder availability remains device- and codec-specific; no physical Android device matrix was run.
+- **Android video:** not supported or claimed. The app has no video-rendering surface.
+- **Linux WebM/Matroska:** the smoke qualifies host mpv 0.41.0 with generated Opus audio in WebM, MKA, and MKV, including an audio/video MKV with video suppressed. It does not establish support for every codec or every Flatpak/AppImage runtime.
+- **Live pCloud:** protected US/EU account flows, live signed-link expiry, and provider-side range behavior were not tested in this run.
+- **Server security follow-ups:** the separate review findings for intermediate-symlink TOCTOU, offline-mount stream access, and unauthenticated health-probe amplification remain open; they are recorded as follow-up risks in the release manifest.
+- **Release signing:** no stable Android release signing authority was available or used. The verified APK assembly is debug-only; no publishable release artifact was generated.
 
-## Honest external gates
-
-The deterministic demo source is fully validated in public CI. The following
-cannot be inferred without maintainer-provided devices/accounts and remain
-explicit external gates:
-
-- live pCloud OAuth for US and EU accounts;
-- large private folder traversal and provider-specific codecs;
-- expired-link renewal against real pCloud capabilities;
-- account revocation and restoration;
-- physical-device TalkBack/large-font review;
-- Android 17 runtime compatibility;
-- production signing and store distribution.
-
-The checklist is in `docs/pcloud-setup.md`. Release language must preserve this
-distinction rather than claiming live-provider validation from fakes.
+Release promotion still requires the maintainer's normal signing and publication authority,
+plus any desired physical-device and live-provider qualification.
