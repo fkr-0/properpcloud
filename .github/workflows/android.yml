@@ -64,7 +64,23 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Verify
-        run: make ci
+        shell: bash
+        run: |
+          set -euo pipefail
+          ci_log=$(mktemp)
+          trap 'rm -f "$ci_log"' EXIT
+          for attempt in 1 2 3; do
+            if make ci 2>&1 | tee "$ci_log"; then
+              exit 0
+            fi
+            if [[ "$attempt" -eq 3 ]] || ! grep -Eq \
+              'Received status code (429|503)|HTTP/[0-9.]+ (429|503)|Too Many Requests|Service Unavailable' \
+              "$ci_log"; then
+              exit 1
+            fi
+            echo "::warning::Transient dependency download failure; retrying make ci (attempt $((attempt + 1))/3)"
+            sleep 30
+          done
 
       - name: Upload APK and reports
         if: always()
