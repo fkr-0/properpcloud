@@ -288,7 +288,7 @@ check: oauth-config-test oauth-config-check robolectric-runtime ## Run tests, li
 	@bash ./scripts/docker-run.sh test lint :app:assembleDebug :desktop-app:createDistributable
 
 ci: oauth-config-test oauth-config-check release-check robolectric-runtime docs-build ## Execute the complete repository verification set.
-	@bash ./scripts/docker-run.sh \
+	@bash ./scripts/retry-transient-command.sh bash ./scripts/docker-run.sh \
 	  --configuration-cache \
 	  --build-cache \
 	  test \
