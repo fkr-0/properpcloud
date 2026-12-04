@@ -98,6 +98,9 @@ internal fun playbackErrorUserMessage(
         "The playback position is outside the available stream range. Restart from the beginning or seek to an earlier position."
     responseCode == 401 || responseCode == 403 ->
         "Playback access expired or was denied. Reconnect and press play to retry."
+    errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
+        errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ->
+        "This device may not have a compatible audio decoder for this format. Try another format or a device with a supported codec."
     errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
         errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
         errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
@@ -110,9 +113,134 @@ internal fun playbackErrorUserMessage(
     else -> "Playback failed ($errorCodeName)."
 }
 
+internal const val PLAYBACK_CONTROLLER_CONNECTION_FAILURE_MESSAGE =
+    "Playback could not connect to the player service. Reopen the player and try again."
+
+internal fun PlaybackUiState.withPlaybackControllerConnectionFailure(): PlaybackUiState = copy(
+    connected = false,
+    isPlaying = false,
+    error = PLAYBACK_CONTROLLER_CONNECTION_FAILURE_MESSAGE,
+)
+
+internal interface PlaybackQueueCommandTarget {
+    fun stop()
+    fun clearMediaItems()
+    fun setMediaItems(items: List<MediaItem>, startIndex: Int, startPositionMillis: Long)
+    fun prepare()
+    fun play()
+}
+
+/**
+ * Coalesces queue commands until the asynchronous MediaController is available.
+ * Only the latest durable queue/clear snapshot is retained; obsolete intermediate
+ * queue replacements are never replayed.
+ */
+internal class PendingPlaybackQueueHandoff {
+    private sealed interface Command {
+        fun applyTo(target: PlaybackQueueCommandTarget)
+
+        data class Replace(
+            val items: List<MediaItem>,
+            val startIndex: Int,
+            val startPositionMillis: Long,
+            val play: Boolean,
+        ) : Command {
+            override fun applyTo(target: PlaybackQueueCommandTarget) {
+                target.stop()
+                target.clearMediaItems()
+                target.setMediaItems(items, startIndex, startPositionMillis)
+                target.prepare()
+                if (play) target.play()
+            }
+        }
+
+        object Clear : Command {
+            override fun applyTo(target: PlaybackQueueCommandTarget) {
+                target.stop()
+                target.clearMediaItems()
+            }
+        }
+    }
+
+    private var target: PlaybackQueueCommandTarget? = null
+    private var pending: Command? = null
+    private var failed = false
+
+    val isConnected: Boolean
+        get() = target != null
+
+    val isFailed: Boolean
+        get() = failed
+
+    fun setQueue(queue: PlaybackQueue, play: Boolean, startPositionMillis: Long) {
+        val items = queue.toStableMediaItems()
+        if (items.isEmpty()) {
+            clear()
+            return
+        }
+        submit(
+            Command.Replace(
+                items = items,
+                startIndex = queue.currentIndex.coerceIn(items.indices),
+                startPositionMillis = startPositionMillis.coerceAtLeast(0),
+                play = play,
+            ),
+        )
+    }
+
+    fun clear() = submit(Command.Clear)
+
+    fun select(index: Int, play: Boolean): Boolean {
+        val current = pending as? Command.Replace ?: return false
+        if (index !in current.items.indices) return false
+        pending = current.copy(startIndex = index, startPositionMillis = 0, play = play)
+        return true
+    }
+
+    fun pausePending() {
+        val current = pending as? Command.Replace ?: return
+        pending = current.copy(play = false)
+    }
+
+    fun bind(target: PlaybackQueueCommandTarget) {
+        if (failed) return
+        this.target = target
+        pending?.applyTo(target)
+        pending = null
+    }
+
+    fun fail() {
+        failed = true
+        pending = null
+        target = null
+    }
+
+    private fun submit(command: Command) {
+        if (failed) return
+        val connectedTarget = target
+        if (connectedTarget == null) {
+            pending = command
+        } else {
+            command.applyTo(connectedTarget)
+        }
+    }
+}
+
+private class MediaControllerQueueCommandTarget(
+    private val controller: MediaController,
+) : PlaybackQueueCommandTarget {
+    override fun stop() = controller.stop()
+    override fun clearMediaItems() = controller.clearMediaItems()
+    override fun setMediaItems(items: List<MediaItem>, startIndex: Int, startPositionMillis: Long) =
+        controller.setMediaItems(items, startIndex, startPositionMillis)
+    override fun prepare() = controller.prepare()
+    override fun play() = controller.play()
+}
+
 @UnstableApi
 class PlaybackConnection(context: Context) : PlaybackController, Player.Listener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val queueHandoff = PendingPlaybackQueueHandoff()
     private val controllerFuture = MediaController.Builder(
         context.applicationContext,
         SessionToken(context.applicationContext, ComponentName(context, PlaybackService::class.java)),
@@ -132,66 +260,72 @@ class PlaybackConnection(context: Context) : PlaybackController, Player.Listener
                     .onSuccess {
                         controller = it
                         it.addListener(this)
+                        queueHandoff.bind(MediaControllerQueueCommandTarget(it))
                         updateState(it)
                         startProgressTicker()
                     }
                     .onFailure {
-                        _state.value = _state.value.copy(error = "Playback controller connection failed")
+                        queueHandoff.fail()
+                        _state.value = _state.value.withPlaybackControllerConnectionFailure()
                     }
             },
             ContextCompat.getMainExecutor(context),
         )
     }
 
-    override fun clearQueue() = withController { player ->
+    override fun clearQueue() {
         lastQueue = PlaybackQueue(generation = lastQueue.generation + 1)
-        player.stop()
-        player.clearMediaItems()
+        queueHandoff.clear()
     }
 
     override fun setQueue(queue: PlaybackQueue, play: Boolean, startPositionMillis: Long) {
         lastQueue = queue
-        val mediaItems = queue.toStableMediaItems()
-        if (mediaItems.isEmpty()) {
+        if (queue.entries.isEmpty()) {
             clearQueue()
             return
         }
-        withController { player ->
-            // Replacement must fail closed: a failed asynchronous resolve must not leave
-            // an unrelated old Media3 timeline playing behind the new durable queue.
-            player.stop()
-            player.clearMediaItems()
-            player.setMediaItems(
-                mediaItems,
-                queue.currentIndex.coerceAtLeast(0),
-                startPositionMillis.coerceAtLeast(0),
-            )
-            player.prepare()
-            if (play) player.play()
-        }
+        // Keep the latest durable queue command until buildAsync() has bound the controller.
+        queueHandoff.setQueue(queue, play, startPositionMillis)
     }
 
-    override fun select(index: Int, play: Boolean) = withController { player ->
-        if (index in lastQueue.entries.indices) {
-            val selectedMediaId = lastQueue.entries[index].let { entry ->
-                MediaIdentity.encode(entry.track.sourceId, entry.track.id)
-            }
-            val playerIndex = (0 until player.mediaItemCount)
-                .firstOrNull { candidate -> player.getMediaItemAt(candidate).mediaId == selectedMediaId }
-            if (playerIndex == null) {
+    override fun select(index: Int, play: Boolean) {
+        if (!queueHandoff.isConnected) {
+            if (index in lastQueue.entries.indices) {
                 lastQueue = lastQueue.copy(currentIndex = index)
-                reinstallStableQueue(player, lastQueue, index, startPositionMillis = 0, play = play)
-                return@withController
+                if (!queueHandoff.select(index, play) && !queueHandoff.isFailed) {
+                    queueHandoff.setQueue(lastQueue, play, startPositionMillis = 0)
+                }
             }
-            val needsPrepare = shouldPrepareAfterManualSeek(player.playbackState, player.playerError != null)
-            lastQueue = lastQueue.copy(currentIndex = index)
-            player.seekToDefaultPosition(playerIndex)
-            if (needsPrepare) player.prepare()
-            if (play) player.play()
+            return
+        }
+        withController { player ->
+            if (index in lastQueue.entries.indices) {
+                val selectedMediaId = lastQueue.entries[index].let { entry ->
+                    MediaIdentity.encode(entry.track.sourceId, entry.track.id)
+                }
+                val playerIndex = (0 until player.mediaItemCount)
+                    .firstOrNull { candidate -> player.getMediaItemAt(candidate).mediaId == selectedMediaId }
+                if (playerIndex == null) {
+                    lastQueue = lastQueue.copy(currentIndex = index)
+                    reinstallStableQueue(player, lastQueue, index, startPositionMillis = 0, play = play)
+                    return@withController
+                }
+                val needsPrepare = shouldPrepareAfterManualSeek(player.playbackState, player.playerError != null)
+                lastQueue = lastQueue.copy(currentIndex = index)
+                player.seekToDefaultPosition(playerIndex)
+                if (needsPrepare) player.prepare()
+                if (play) player.play()
+            }
         }
     }
 
-    override fun pause() = withController { it.pause() }
+    override fun pause() {
+        if (!queueHandoff.isConnected) {
+            queueHandoff.pausePending()
+            return
+        }
+        withController { it.pause() }
+    }
 
     override fun playPause() = withController { player ->
         if (player.isPlaying) {

@@ -1,0 +1,16 @@
+version: 0.3.5
+tag: v0.3.5
+status: candidate
+base_release: v0.3.4
+date: 2026-12-04
+objective: Harden playback capability ownership, expiry recovery, bounded transport and media evidence.
+verification:
+  - 146 host contract checks and release metadata validation passed.
+  - Provider, core, server and desktop JVM reports contain 210 passing tests (56, 71, 23 and 60 respectively).
+  - Targeted Android SourceRegistry, PlaybackConnection and Media3MatroskaExtractor suites passed (46 tests); desktop tests reran successfully after entry-correlated error handling.
+  - The initial combined run hit the workspace idle timeout; separate focused runs produced the final evidence.
+known_limits:
+  - Local candidate only; not tagged or published.
+  - Live pCloud account, complete Android suite, packaged release and physical decoder qualification outstanding.
+  - Media3 1.10.1 does not expose the synthetic WebM WebVTT subtitle track; fixture and regression document the boundary.
+  - Reconciliation with newer upstream main outstanding.

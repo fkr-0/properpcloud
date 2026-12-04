@@ -4,6 +4,7 @@ import com.pcloud.sdk.Authenticator;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import okhttp3.FormBody;
 import okhttp3.HttpUrl;
@@ -96,6 +97,7 @@ public final class LegacyTokenAuthenticators {
 
     static final class OneShotFormBody extends RequestBody {
         private final FormBody delegate;
+        private final AtomicBoolean written = new AtomicBoolean();
 
         OneShotFormBody(FormBody delegate) {
             this.delegate = delegate;
@@ -125,6 +127,12 @@ public final class LegacyTokenAuthenticators {
 
         @Override
         public void writeTo(BufferedSink sink) throws IOException {
+            // OkHttp's 307/308 redirect path reuses POST bodies even when they
+            // report isOneShot(). Fail before writing anything on a second send
+            // so the embedded legacy token cannot cross an untrusted redirect.
+            if (!written.compareAndSet(false, true)) {
+                throw new IOException("Legacy pCloud authentication body cannot be replayed.");
+            }
             delegate.writeTo(sink);
         }
 

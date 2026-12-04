@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-04
+
+### Security
+
+- Move the pCloud playback redirect proxy into the provider module; isolate upstream credentials, bound concurrent requests, and cancel active requests on route revocation.
+- Revoke playback capabilities on logout, session replacement, player teardown and failed or superseded loads. Redact stream handles in diagnostics.
+
+### Fixed
+
+- Treat expired pCloud playback capabilities and CDN 404/410 responses as recoverable access failures, retaining the current queue item after retry exhaustion.
+- Harden playback queue handoff, source identity checks and mpv route ownership.
+- Validate legacy pCloud authentication and stream resolution failures without leaking credentials.
+
+### Added
+
+- Source-neutral media manifest evidence and synthetic Media3 container extraction regression fixtures; these do not imply universal decoder support. The pinned extractor does not expose the WebVTT track in the synthetic WebM fixture.
+
+### Testing
+
+- 146 host checks, 210 provider/core/server/desktop JVM tests and 46 targeted Android tests passed; release metadata validated. Full release qualification remains outstanding.
+
 ## [0.3.4] - 2026-12-04
 
 ### Fixed
@@ -1034,7 +1055,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Live pCloud OAuth, folder UI, persisted queue/progress, and production playback flows
   are intentionally scheduled for `0.1.0`.
 
-[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.3.5...HEAD
+[0.3.5]: https://github.com/fkr-0/properpcloud/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/fkr-0/properpcloud/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/fkr-0/properpcloud/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/fkr-0/properpcloud/compare/v0.3.1...v0.3.2

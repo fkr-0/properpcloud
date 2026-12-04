@@ -4,6 +4,9 @@ import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import dev.fkr.properpcloud.core.model.StreamHandle
+import dev.fkr.properpcloud.source.pcloud.PCloudPlaybackRedirectProxy
+import dev.fkr.properpcloud.source.pcloud.PCloudRedirectChainResolver
+import dev.fkr.properpcloud.source.pcloud.PCloudPlaybackRoute
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -75,6 +78,11 @@ class MpvController(
     private val requestIds = AtomicLong(0)
     private val commandLock = Any()
     private val mutableState = MutableStateFlow(MpvState())
+    private var pCloudRedirectProxy: PCloudPlaybackRedirectProxy? = null
+    private val playbackRouteLock = Any()
+    private var activePCloudRoute: PCloudPlaybackRoute? = null
+    // Guarded by playbackRouteLock; old route revocation may emit a late end-file.
+    private var activePlaylistEntryId: Long? = null
     val state: StateFlow<MpvState> = mutableState.asStateFlow()
 
     suspend fun ensureStarted() = withContext(Dispatchers.IO) {
@@ -82,8 +90,7 @@ class MpvController(
         if (current?.isAlive == true && Files.exists(socketPath)) return@withContext
         closing.set(false)
         val generation = processGeneration.incrementAndGet()
-        loadGeneration.incrementAndGet()
-        pendingLoad.getAndSet(null)?.ready?.cancel(CancellationException("mpv process restarted"))
+        invalidatePlaybackRoute()
         polling?.cancel()
         eventReader?.cancel()
         terminate(current)
@@ -131,12 +138,37 @@ class MpvController(
         command(listOf("ao-reload"))
     }
 
-    suspend fun load(handle: StreamHandle, resumeMillis: Long = 0, play: Boolean = true) {
+    suspend fun load(
+        handle: StreamHandle,
+        resumeMillis: Long = 0,
+        play: Boolean = true,
+        isCurrent: () -> Boolean = { true },
+    ) {
         ensureStarted()
-        require(handle.url.startsWith("https://") || handle.url.startsWith("file:")) { "unsupported playback URL scheme" }
-        val generation = loadGeneration.incrementAndGet()
-        val pending = PendingMpvLoad(generation)
-        pendingLoad.getAndSet(pending)?.ready?.cancel(CancellationException("superseded by a newer load"))
+        val (playbackUrl, pending) = synchronized(playbackRouteLock) {
+            if (!isCurrent() || closing.get()) throw CancellationException("superseded media load")
+            invalidatePlaybackRoute()
+            val playbackUrl = if (PCloudRedirectChainResolver.isPCloudPlaybackUrl(handle.url)) {
+                val proxy = pCloudRedirectProxy ?: PCloudPlaybackRedirectProxy().also { pCloudRedirectProxy = it }
+                proxy.registerRoute(handle.url, handle.expiresAtEpochMillis).also { activePCloudRoute = it }.url
+            } else {
+                require(handle.url.startsWith("https://") || handle.url.startsWith("file:")) {
+                    "unsupported playback URL scheme"
+                }
+                handle.url
+            }
+            val pending = PendingMpvLoad(loadGeneration.get())
+            pendingLoad.set(pending)
+            playbackUrl to pending
+        }
+        val generation = pending.generation
+        var succeeded = false
+        fun <T> currentLoad(action: () -> T): T = synchronized(playbackRouteLock) {
+            if (generation != loadGeneration.get() || !isCurrent() || closing.get()) {
+                throw CancellationException("superseded media load")
+            }
+            action()
+        }
         expectedIdle.set(false)
         mutableState.value = mutableState.value.copy(
             idle = false,
@@ -149,11 +181,14 @@ class MpvController(
             failureKind = MpvFailureKind.NONE,
         )
         try {
-            val loadReply = command(listOf("loadfile", handle.url, "replace"))
-            val entryId = loadReply?.get("data")?.takeIf { it.isJsonObject }
-                ?.asJsonObject?.get("playlist_entry_id")?.takeUnless { it.isJsonNull }?.asLong
-                ?: throw MpvPlaybackException(MpvFailureKind.UNKNOWN)
-            if (pending.gate.expectEntryId(entryId)) pending.ready.complete(Unit)
+            currentLoad {
+                val loadReply = command(listOf("loadfile", playbackUrl, "replace"))
+                val entryId = loadReply?.get("data")?.takeIf { it.isJsonObject }
+                    ?.asJsonObject?.get("playlist_entry_id")?.takeUnless { it.isJsonNull }?.asLong
+                    ?: throw MpvPlaybackException(MpvFailureKind.UNKNOWN)
+                activePlaylistEntryId = entryId
+                if (pending.gate.expectEntryId(entryId)) pending.ready.complete(Unit)
+            }
             val loaded = withTimeoutOrNull(LOAD_READY_TIMEOUT_MILLIS) {
                 pending.ready.await()
                 true
@@ -164,7 +199,7 @@ class MpvController(
                 // explicit redacted mpv network diagnostic may trigger signed-link refresh.
                 throw MpvPlaybackException(MpvFailureKind.UNKNOWN)
             }
-            val tracks = command(listOf("get_property", "track-list"))
+            val tracks = currentLoad { command(listOf("get_property", "track-list")) }
                 ?.get("data")?.takeIf { it.isJsonArray }?.asJsonArray
             val hasAudio = mpvTrackListHasAudio(tracks)
             if (!hasAudio) {
@@ -178,11 +213,13 @@ class MpvController(
                     failureKind = failure.kind,
                 )
                 expectedIdle.set(true)
-                runCatching { command(listOf("stop")) }
+                runCatching { currentLoad { command(listOf("stop")) } }
                 throw failure
             }
-            if (resumeMillis > 0) command(listOf("seek", resumeMillis / 1_000.0, "absolute+exact"))
-            command(listOf("set_property", "pause", !play))
+            currentLoad {
+                if (resumeMillis > 0) command(listOf("seek", resumeMillis / 1_000.0, "absolute+exact"))
+                command(listOf("set_property", "pause", !play))
+            }
             mutableState.value = mutableState.value.copy(
                 idle = false,
                 paused = !play,
@@ -194,8 +231,16 @@ class MpvController(
                 resumeAfterRestart = false,
                 failureKind = MpvFailureKind.NONE,
             )
+            succeeded = true
         } finally {
-            pendingLoad.compareAndSet(pending, null)
+            synchronized(playbackRouteLock) {
+                pendingLoad.compareAndSet(pending, null)
+                if (!succeeded && generation == loadGeneration.get()) {
+                    activePlaylistEntryId = null
+                    activePCloudRoute?.close()
+                    activePCloudRoute = null
+                }
+            }
         }
     }
 
@@ -233,9 +278,21 @@ class MpvController(
         mutableState.value = mutableState.value.copy(volume = volume)
     }
 
+    /** Revoke before asynchronous stop/logout; a late load must not revive the old route. */
+    internal fun invalidatePlaybackRoute() = synchronized(playbackRouteLock) {
+        loadGeneration.incrementAndGet()
+        activePlaylistEntryId = null
+        pendingLoad.getAndSet(null)?.ready?.cancel(CancellationException("playback invalidated"))
+        activePCloudRoute?.close()
+        activePCloudRoute = null
+    }
+
     suspend fun stop() {
-        expectedIdle.set(true)
-        if (process?.isAlive == true) command(listOf("stop"))
+        synchronized(playbackRouteLock) {
+            invalidatePlaybackRoute()
+            expectedIdle.set(true)
+            if (process?.isAlive == true) command(listOf("stop"))
+        }
     }
 
     internal fun terminateProcessForSmoke() {
@@ -308,9 +365,11 @@ class MpvController(
                     pending.ready.complete(Unit)
                 }
             }
-            "end-file" -> {
+            "end-file" -> synchronized(playbackRouteLock) {
                 val reason = event.get("reason")?.takeUnless { it.isJsonNull }?.asString
-                if (reason == "error") {
+                val entryId = event.get("playlist_entry_id")?.takeUnless { it.isJsonNull }?.asLong
+                if (reason == "error" && processGeneration == this.processGeneration.get() &&
+                    entryId != null && entryId == activePlaylistEntryId) {
                     val diagnostic = event.get("file_error")?.takeUnless { it.isJsonNull }?.asString.orEmpty()
                     val kind = classifyMpvFailure(diagnostic)
                     val failure = MpvPlaybackException(kind)
@@ -326,6 +385,7 @@ class MpvController(
                         failureKind = kind,
                     )
                 }
+                Unit
             }
         }
     }
@@ -357,6 +417,7 @@ class MpvController(
             delay(500)
         }
         if (generation == processGeneration.get()) {
+            invalidatePlaybackRoute()
             mutableState.value = mpvExitState(mutableState.value, expected = closing.get())
         }
     }
@@ -409,7 +470,11 @@ class MpvController(
         processGeneration.incrementAndGet()
         polling?.cancel()
         eventReader?.cancel()
-        pendingLoad.getAndSet(null)?.ready?.cancel(CancellationException("mpv closed"))
+        synchronized(playbackRouteLock) {
+            invalidatePlaybackRoute()
+            pCloudRedirectProxy?.close()
+            pCloudRedirectProxy = null
+        }
         terminate(process)
         process = null
         polling = null

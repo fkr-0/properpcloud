@@ -6,6 +6,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import dev.fkr.properpcloud.app.R
 import dev.fkr.properpcloud.core.model.AudioTrack
 import dev.fkr.properpcloud.core.model.MediaIdentity
 import dev.fkr.properpcloud.core.model.NodeId
@@ -24,10 +25,40 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.xmlpull.v1.XmlPullParser
 
 @RunWith(RobolectricTestRunner::class)
 @UnstableApi
 class PlaybackConnectionTest {
+    @Test
+    fun loopbackPlaybackProxyIsTheOnlyCleartextHttpException() {
+        val parser = RuntimeEnvironment.getApplication().resources.getXml(R.xml.network_security_config)
+        var globalCleartextAllowed: Boolean? = null
+        var loopbackCleartextAllowed: Boolean? = null
+        val domains = mutableListOf<String>()
+        try {
+            while (parser.eventType != XmlPullParser.END_DOCUMENT) {
+                if (parser.eventType == XmlPullParser.START_TAG) {
+                    when (parser.name) {
+                        "base-config" -> globalCleartextAllowed =
+                            parser.getAttributeBooleanValue(null, "cleartextTrafficPermitted", true)
+                        "domain-config" -> loopbackCleartextAllowed =
+                            parser.getAttributeBooleanValue(null, "cleartextTrafficPermitted", false)
+                        "domain" -> domains += parser.nextText()
+                    }
+                }
+                parser.next()
+            }
+        } finally {
+            parser.close()
+        }
+
+        assertEquals(false, globalCleartextAllowed)
+        assertEquals(true, loopbackCleartextAllowed)
+        assertEquals(listOf("127.0.0.1"), domains)
+    }
+
     @Test
     fun retriablePlaybackFailureRequiresNetworkOrRefreshableHttpFailure() {
         assertTrue(
@@ -88,6 +119,24 @@ class PlaybackConnectionTest {
                 errorCodeName = "ERROR_CODE_DECODING_FAILED",
             ),
         )
+    }
+
+    @Test
+    fun decoderQueryAndDeviceCapabilityFailuresExplainCodecRemediation() {
+        val expected =
+            "This device may not have a compatible audio decoder for this format. Try another format or a device with a supported codec."
+        listOf(
+            PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+        ).forEach { errorCode ->
+            val message = playbackErrorUserMessage(
+                errorCode,
+                responseCode = null,
+                errorCodeName = "fixture",
+            )
+            assertEquals(expected, message)
+            assertFalse(message.startsWith("Playback failed ("))
+        }
     }
 
     @Test
@@ -203,6 +252,17 @@ class PlaybackConnectionTest {
                 hasNextMediaItem = false,
             ),
         )
+    }
+
+    @Test
+    fun exhaustedPlaybackCapabilityRefreshPreservesQueueEvenWithFileNotFoundCode() {
+        assertEquals(
+            PlaybackFailureAction.REFRESH_STREAM_LOCATION,
+            playbackFailureAction(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, 403, true, true),
+        )
+        for (code in listOf(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)) {
+            assertEquals(PlaybackFailureAction.SURFACE_FAILURE, playbackFailureAction(code, 403, false, true))
+        }
     }
 
     @Test
@@ -539,6 +599,88 @@ class PlaybackConnectionTest {
     }
 
     @Test
+    fun delayedControllerBindingReplaysEarlyQueueWithStableItemsIndexPositionAndPlayIntent() {
+        val queue = queueOf("first", "selected", "later").copy(currentIndex = 1)
+        val handoff = PendingPlaybackQueueHandoff()
+        val target = RecordingPlaybackQueueTarget()
+
+        handoff.setQueue(queue, play = true, startPositionMillis = 42_000)
+
+        assertFalse(handoff.isConnected)
+        handoff.bind(target)
+
+        assertEquals(queue.toStableMediaItems().map { it.mediaId }, target.items.map { it.mediaId })
+        assertTrue(target.items.all { it.localConfiguration == null })
+        assertEquals(1, target.startIndex)
+        assertEquals(42_000L, target.startPositionMillis)
+        assertTrue(target.prepared)
+        assertTrue(target.played)
+        assertEquals(listOf("stop", "clear", "set", "prepare", "play"), target.operations)
+    }
+
+    @Test
+    fun delayedControllerBindingCoalescesReplacementAndPendingSelection() {
+        val obsolete = queueOf("obsolete")
+        val replacement = queueOf("first", "selected")
+        val handoff = PendingPlaybackQueueHandoff()
+        val target = RecordingPlaybackQueueTarget()
+
+        handoff.setQueue(obsolete, play = true, startPositionMillis = 5_000)
+        handoff.setQueue(replacement, play = false, startPositionMillis = 8_000)
+        assertTrue(handoff.select(index = 1, play = true))
+        handoff.bind(target)
+
+        assertEquals(replacement.toStableMediaItems().map { it.mediaId }, target.items.map { it.mediaId })
+        assertFalse(target.items.any { it.mediaId == obsolete.toStableMediaItems().single().mediaId })
+        assertEquals(1, target.startIndex)
+        assertEquals(0L, target.startPositionMillis)
+        assertTrue(target.prepared)
+        assertTrue(target.played)
+        assertEquals(listOf("stop", "clear", "set", "prepare", "play"), target.operations)
+    }
+
+    @Test
+    fun earlyClearSupersedesPendingQueueAndCannotResurrectItOnConnection() {
+        val handoff = PendingPlaybackQueueHandoff()
+        val target = RecordingPlaybackQueueTarget()
+
+        handoff.setQueue(queueOf("stale"), play = true, startPositionMillis = 15_000)
+        handoff.clear()
+        handoff.bind(target)
+
+        assertTrue(target.items.isEmpty())
+        assertFalse(target.prepared)
+        assertFalse(target.played)
+        assertEquals(listOf("stop", "clear"), target.operations)
+    }
+
+    @Test
+    fun failedControllerConnectionDiscardsPendingCommandsAndExposesActionableError() {
+        val handoff = PendingPlaybackQueueHandoff()
+        val target = RecordingPlaybackQueueTarget()
+
+        handoff.setQueue(queueOf("not-delivered"), play = true, startPositionMillis = 0)
+        handoff.fail()
+        handoff.setQueue(queueOf("also-not-delivered"), play = true, startPositionMillis = 0)
+        handoff.bind(target)
+
+        assertTrue(handoff.isFailed)
+        assertFalse(handoff.isConnected)
+        assertTrue(target.operations.isEmpty())
+        val failedState = PlaybackUiState(
+            connected = true,
+            isPlaying = true,
+            error = "previous error",
+        ).withPlaybackControllerConnectionFailure()
+        assertFalse(failedState.connected)
+        assertFalse(failedState.isPlaying)
+        assertEquals(
+            "Playback could not connect to the player service. Reopen the player and try again.",
+            failedState.error,
+        )
+    }
+
+    @Test
     fun stableQueueCarriesOnlyCanonicalConsistentMimeHints() {
         val sourceId = SourceId("pcloud")
         fun track(name: String, contentType: String?) = AudioTrack(
@@ -574,6 +716,57 @@ class PlaybackConnectionTest {
         )
         assertEquals("audio/mp4", deferred.localConfiguration?.mimeType)
         assertEquals("properpcloud-stream", deferred.localConfiguration?.uri?.scheme)
+    }
+
+    private fun queueOf(vararg names: String): PlaybackQueue {
+        val sourceId = SourceId("pcloud")
+        return PlaybackQueue(
+            entries = names.map { name ->
+                QueueEntry(
+                    AudioTrack(
+                        sourceId = sourceId,
+                        id = NodeId("file:$name"),
+                        parentId = NodeId("folder:1"),
+                        name = name,
+                    ),
+                )
+            },
+        )
+    }
+
+    private class RecordingPlaybackQueueTarget : PlaybackQueueCommandTarget {
+        val operations = mutableListOf<String>()
+        var items: List<MediaItem> = emptyList()
+        var startIndex = -1
+        var startPositionMillis = -1L
+        var prepared = false
+        var played = false
+
+        override fun stop() {
+            operations += "stop"
+        }
+
+        override fun clearMediaItems() {
+            operations += "clear"
+            items = emptyList()
+        }
+
+        override fun setMediaItems(items: List<MediaItem>, startIndex: Int, startPositionMillis: Long) {
+            operations += "set"
+            this.items = items
+            this.startIndex = startIndex
+            this.startPositionMillis = startPositionMillis
+        }
+
+        override fun prepare() {
+            operations += "prepare"
+            prepared = true
+        }
+
+        override fun play() {
+            operations += "play"
+            played = true
+        }
     }
 
     @Test

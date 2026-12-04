@@ -60,7 +60,31 @@ data class StreamHandle(
 )
 ```
 
-The URL may be a short-lived HTTPS capability or a local `file:` URI. It exists only between resolution and playback loading.
+The URL may be a short-lived HTTPS capability or a local `file:` URI. It exists only between resolution and playback loading. Its string representation redacts the URL.
+
+## Playback container manifest (additive domain contract)
+
+`PlaybackMediaManifest` describes one stable `PlaybackMediaItemId(SourceId, NodeId)`.
+Neither provider URLs, titles, nor stream indices are stable media identities.
+Optional `durationMillis` and `tags` represent observed container metadata,
+independent of the writable `TagField` / `TagMutation` editor.
+
+`PlaybackMediaStream` carries an opaque `PlaybackStreamKey` scoped to the
+producing adapter/session, a kind (AUDIO, VIDEO, TEXT, UNKNOWN), optional language,
+label, codec/MIME hints, default/forced/accessibility flags, and separate
+`PlaybackSupport` and `PlaybackSelection` observations. Keys are unique within
+one manifest, **not** persistent across reopen or stream re-resolution. Unknown,
+unsupported and selected are not mutually inferred. A MIME hint never establishes
+decoder support; absent fields and empty stream lists are valid.
+
+`PlaybackContainerChapter(index, startMillis, title?, durationMillis?)` is an
+ordered entry **inside the same media item**. Indices are contiguous from zero;
+starts strictly increase and durations may not overlap the next chapter or exceed
+the known global duration. This is not a folder chapter `NodeId` and does not
+replace `AudiobookBookId(sourceId, bookNodeId)`.
+
+This is **model-only**. No Android/Media3, desktop mpv, provider, or UI adapter
+is claimed to populate or consume it yet.
 
 ## MetadataContentSource
 

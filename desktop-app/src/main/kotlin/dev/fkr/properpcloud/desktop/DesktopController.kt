@@ -704,8 +704,7 @@ class DesktopController(
         cancelPCloudRestore()
         detachLocalBinding()
         pCloudConnectGeneration += 1
-        streamRefreshGeneration += 1
-        streamRefreshJob?.cancel()
+        invalidatePlaybackRequests()
         pCloudConnectJob?.cancel()
         pCloudConnectJob = null
         val session = pCloudSession
@@ -1184,7 +1183,7 @@ class DesktopController(
                     if (!isCurrentPlaybackRequest(requestGeneration, mediaId)) return@withLock false
                     // Preparing paused first prevents a stale request from becoming audible if a
                     // newer tab/queue intent arrives while mpv is accepting the load commands.
-                    mpv.load(handle, progress, play = false)
+                    mpv.load(handle, progress, play = false) { isCurrentPlaybackRequest(requestGeneration, mediaId) }
                     mpv.setSpeed(tabSettings.playbackSpeed)
                     mpv.setVolume(tabSettings.volume)
                     if (!isCurrentPlaybackRequest(requestGeneration, mediaId)) {
@@ -1269,7 +1268,7 @@ class DesktopController(
                     runCatching {
                         playbackLoadMutex.withLock {
                             if (!isCurrentPlaybackRequest(requestGeneration, mediaId)) return@withLock
-                            mpv.load(refreshed, resumeMillis, play = false)
+                            mpv.load(refreshed, resumeMillis, play = false) { isCurrentPlaybackRequest(requestGeneration, mediaId) }
                             val tab = mutableState.value.audioTabs.active
                             mpv.setSpeed(tab.playbackSpeed)
                             mpv.setVolume(tab.volume)
@@ -1336,6 +1335,7 @@ class DesktopController(
 
     private fun invalidatePlaybackRequests() {
         playbackRequestGeneration += 1
+        mpv.invalidatePlaybackRoute()
         streamRefreshGeneration += 1
         streamRefreshJob?.cancel()
         playerRecoveryGeneration += 1
@@ -1854,6 +1854,7 @@ class DesktopController(
     }
 
     private fun attachPCloud(session: PCloudSession) {
+        if (pCloudSession != null) invalidatePlaybackRequests()
         val pcloud = PCloudSourceFactory.create(session)
         sources[pcloud.id] = pcloud
         pCloudSession = session

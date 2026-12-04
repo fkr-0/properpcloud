@@ -1,6 +1,7 @@
 package com.pcloud.sdk.internal
 
 import okhttp3.Request
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -27,6 +28,33 @@ class LegacyTokenAuthenticatorsTest {
         assertEquals(true, body.isOneShot())
         assertFalse(body.toString().contains("legacy-secret"))
         assertFalse(authenticated.headers.names().contains("Authorization"))
+    }
+
+    @Test
+    fun authenticatedFormBodyCannotBeReplayedAndRemainsRedacted() {
+        val request = Request.Builder()
+            .url("https://api.pcloud.com/listfolder?folderid=42")
+            .get()
+            .build()
+        val authenticated = LegacyTokenAuthenticators.authenticate(request, "legacy-secret")
+        val body = authenticated.body as LegacyTokenAuthenticators.OneShotFormBody
+        val firstSink = Buffer()
+
+        body.writeTo(firstSink)
+
+        assertEquals("folderid=42&auth=legacy-secret", firstSink.readUtf8())
+        assertFalse(authenticated.toString().contains("legacy-secret"))
+        assertFalse(body.toString().contains("legacy-secret"))
+        assertFalse(LegacyTokenAuthenticators.create("legacy-secret").toString().contains("legacy-secret"))
+
+        val redirectedSink = Buffer()
+        val failure = assertThrows(IOException::class.java) {
+            body.writeTo(redirectedSink)
+        }
+
+        assertEquals(0L, redirectedSink.size)
+        assertFalse(failure.message.orEmpty().contains("legacy-secret"))
+        assertFalse(failure.toString().contains("legacy-secret"))
     }
 
     @Test

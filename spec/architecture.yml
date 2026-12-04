@@ -134,6 +134,7 @@ architecture:
           - OAuth result and regional host mapping
           - file and folder conversion
           - direct-link creation and expiration mapping
+          - bounded loopback playback transport with manual HTTPS redirect validation, credential-free request headers and revocable session-owned routes
           - provider error normalization
           - hash and revision mapping
           - change cursor translation

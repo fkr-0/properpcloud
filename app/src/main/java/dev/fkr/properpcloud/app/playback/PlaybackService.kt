@@ -21,6 +21,9 @@ import dev.fkr.properpcloud.core.model.MediaIdentity
 import dev.fkr.properpcloud.core.model.PlaybackFailureRecovery
 import dev.fkr.properpcloud.core.model.PlaybackRecoveryPolicy
 import dev.fkr.properpcloud.core.model.PlaybackProgress
+import dev.fkr.properpcloud.core.model.AudioSource
+import dev.fkr.properpcloud.app.data.SourceKind
+import dev.fkr.properpcloud.source.pcloud.PCloudPlaybackRoute
 import dev.fkr.properpcloud.core.model.SignedLinkRetryGate
 import dev.fkr.properpcloud.core.model.StreamResolutionException
 import dev.fkr.properpcloud.core.model.StreamHandle
@@ -72,6 +75,9 @@ internal fun playbackFailureAction(
     val transportRecovery = responseCode?.let(PlaybackRecoveryPolicy::forHttpStatus)
     if (transportRecovery == PlaybackFailureRecovery.REFRESH_STREAM_LOCATION && refreshAvailable) {
         return PlaybackFailureAction.REFRESH_STREAM_LOCATION
+    }
+    if (transportRecovery == PlaybackFailureRecovery.REFRESH_STREAM_LOCATION && responseCode !in setOf(404, 410)) {
+        return PlaybackFailureAction.SURFACE_FAILURE
     }
     if (!hasNextMediaItem) return PlaybackFailureAction.SURFACE_FAILURE
 
@@ -244,6 +250,8 @@ internal fun missingPlaybackSourceFailure(): StreamResolutionException =
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private lateinit var player: ExoPlayer
+    private val playbackRoutesLock = Any()
+    private var serviceClosing = false
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val retryGate = SignedLinkRetryGate()
     private val rangeRetryGate = SignedLinkRetryGate(retryCooldownMillis = 60_000L)
@@ -313,6 +321,10 @@ class PlaybackService : MediaSessionService() {
         checkpointCurrentProgressBlocking()
         mediaSession?.release()
         mediaSession = null
+        synchronized(playbackRoutesLock) {
+            serviceClosing = true
+            (application as ProperpcloudApplication).container.sources.closePCloudPlaybackRoutes()
+        }
         player.release()
         serviceScope.cancel()
         super.onDestroy()
@@ -434,7 +446,7 @@ class PlaybackService : MediaSessionService() {
         return item.withDeferredStreamUri(requestUri)
     }
 
-    private suspend fun resolveStreamCapability(mediaId: String): StreamHandle {
+    private suspend fun resolveStreamCapability(mediaId: String): Pair<AudioSource, StreamHandle> {
         val (sourceId, nodeId) = try {
             MediaIdentity.decode(mediaId)
         } catch (error: Exception) {
@@ -447,7 +459,7 @@ class PlaybackService : MediaSessionService() {
         }
         val source = (application as ProperpcloudApplication).container.sources.source(sourceId)
             ?: throw missingPlaybackSourceFailure()
-        return resolveStreamHandleWithRetry(
+        return source to resolveStreamHandleWithRetry(
             resolver = {
                 try {
                     source.resolveStream(nodeId)
@@ -468,46 +480,80 @@ class PlaybackService : MediaSessionService() {
 
     @UnstableApi
     private fun createResolvingDataSourceFactory(): DataSource.Factory {
-        return ResolvingDataSource.Factory(
-            DefaultDataSource.Factory(this),
-            object : ResolvingDataSource.Resolver {
-                override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
-                    val requestUri = dataSpec.uri
-                    if (
-                        requestUri.scheme != DEFERRED_STREAM_SCHEME ||
-                        requestUri.authority != DEFERRED_STREAM_AUTHORITY
-                    ) {
-                        return dataSpec
-                    }
-                    val mediaId = requestUri.getQueryParameter(STREAM_MEDIA_ID_QUERY)
-                        ?: throw FileNotFoundException("deferred playback request has no stable media identity")
-                    val handle = try {
-                        runBlocking(Dispatchers.IO) { resolveStreamCapability(mediaId) }
-                    } catch (error: StreamResolutionException) {
-                        when (error.kind) {
-                            StreamResolutionFailureKind.ITEM_UNAVAILABLE ->
-                                throw FileNotFoundException("media item is no longer available").also {
-                                    it.initCause(error)
-                                }
-                            StreamResolutionFailureKind.TRANSIENT ->
-                                throw IOException("playback stream capability is temporarily unavailable", error)
+        return DataSource.Factory {
+            var route: PCloudPlaybackRoute? = null
+            val delegate = ResolvingDataSource.Factory(
+                DefaultDataSource.Factory(this),
+                object : ResolvingDataSource.Resolver {
+                    override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
+                        val requestUri = dataSpec.uri
+                        if (
+                            requestUri.scheme != DEFERRED_STREAM_SCHEME ||
+                            requestUri.authority != DEFERRED_STREAM_AUTHORITY
+                        ) {
+                            return dataSpec
                         }
+                        val mediaId = requestUri.getQueryParameter(STREAM_MEDIA_ID_QUERY)
+                            ?: throw FileNotFoundException("deferred playback request has no stable media identity")
+                        val (source, handle) = try {
+                            runBlocking(Dispatchers.IO) { resolveStreamCapability(mediaId) }
+                        } catch (error: StreamResolutionException) {
+                            when (error.kind) {
+                                StreamResolutionFailureKind.ITEM_UNAVAILABLE ->
+                                    throw FileNotFoundException("media item is no longer available").also {
+                                        it.initCause(error)
+                                    }
+                                StreamResolutionFailureKind.TRANSIENT ->
+                                    throw IOException("playback stream capability is temporarily unavailable", error)
+                            }
+                        }
+                        // pCloud URLs go through the shared manual-redirect proxy. Media3 sees only
+                        // an opaque loopback route and cannot silently follow an unchecked CDN hop.
+                        // Non-pCloud providers keep their existing direct-URL behavior.
+                        val playbackUri = if (source.id.value == SourceKind.PCLOUD.id) {
+                            val registered = try {
+                                synchronized(playbackRoutesLock) {
+                                    if (serviceClosing) throw IOException("player service is closing")
+                                    (application as ProperpcloudApplication).container.sources.routePCloudPlayback(source, handle)
+                                }
+                            } catch (_: Exception) {
+                                throw IOException("playback capability is temporarily unavailable")
+                            }
+                            route?.close()
+                            route = registered
+                            Uri.parse(registered.url)
+                        } else {
+                            Uri.parse(handle.url)
+                        }
+                        return dataSpec.buildUpon().setUri(playbackUri).build()
                     }
-                    // The signed URL exists only in this transient DataSpec and the upstream
-                    // DataSource. It is not written into MediaItem, queue state, or progress.
-                    return dataSpec.buildUpon().setUri(Uri.parse(handle.url)).build()
+
+                    override fun resolveReportedUri(uri: Uri): Uri =
+                        if (uri.scheme.equals("http", ignoreCase = true) ||
+                            uri.scheme.equals("https", ignoreCase = true)
+                        ) {
+                            REDACTED_STREAM_REPORT_URI
+                        } else {
+                            uri
+                        }
+                },
+            ).createDataSource()
+            object : DataSource by delegate {
+                override fun open(dataSpec: DataSpec): Long = try {
+                    delegate.open(dataSpec)
+                } catch (error: Throwable) {
+                    route?.close()
+                    route = null
+                    throw error
                 }
 
-                override fun resolveReportedUri(uri: Uri): Uri =
-                    if (uri.scheme.equals("http", ignoreCase = true) ||
-                        uri.scheme.equals("https", ignoreCase = true)
-                    ) {
-                        REDACTED_STREAM_REPORT_URI
-                    } else {
-                        uri
-                    }
-            },
-        )
+                override fun close() {
+                    route?.close()
+                    route = null
+                    delegate.close()
+                }
+            }
+        }
     }
 
     @UnstableApi

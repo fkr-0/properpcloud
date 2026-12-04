@@ -78,7 +78,9 @@ data class StreamHandle(
     val url: String,
     val expiresAtEpochMillis: Long? = null,
     val contentType: String? = null,
-)
+) {
+    override fun toString(): String = "StreamHandle(url=<redacted>, expiresAtEpochMillis=$expiresAtEpochMillis, contentType=$contentType)"
+}
 
 enum class StreamResolutionFailureKind {
     /** The stable media identity no longer resolves to a playable item. */

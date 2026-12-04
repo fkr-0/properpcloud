@@ -71,6 +71,33 @@ metadata:
         - staged mutation and decoder validation
         - expected-revision remote replace
         - remote reread, audit record, and recovery reference
+  playback_media_manifest:
+    status: additive_domain_contract_only
+    implementation: core-model/PlaybackMediaManifest
+    identity: stable SourceId plus NodeId; never signed URL, title, or track index
+    fields:
+      duration_millis: optional nonnegative container duration
+      tags: optional read-only container-level string metadata
+      streams: ordered descriptors with adapter-scoped opaque keys
+      chapters: ordered embedded entries belonging to the same media item
+    stream:
+      kinds: [AUDIO, VIDEO, TEXT, UNKNOWN]
+      optional: [language, label, codec_hint, mime_type_hint, is_default, is_forced, is_accessibility]
+      support: [UNKNOWN, SUPPORTED, UNSUPPORTED]
+      selection: [UNKNOWN, SELECTED, UNSELECTED]
+      rules:
+        - Stream keys are unique within one manifest and ephemeral across reopen or resolution.
+        - Support and selection are independent observations; hints do not prove support.
+        - Missing metadata and unknown or unsupported tracks remain representable.
+    chapters:
+      index: zero-based contiguous list position; never a provider NodeId
+      start_millis: nonnegative and strictly increasing
+      duration_millis: optional nonnegative without overflow or overlap
+      distinction: Folder audiobook chapters retain AudiobookBookId and chapter NodeId.
+    exclusions:
+      - no Android Media3 or mpv adapter implementation claimed
+      - no UI implementation claimed
+      - no writable TagField or TagMutation semantics added
   canonical_fields:
     text:
       - title

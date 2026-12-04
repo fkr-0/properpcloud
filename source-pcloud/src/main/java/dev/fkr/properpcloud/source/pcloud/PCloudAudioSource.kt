@@ -30,12 +30,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.net.IDN
+import java.net.URL
 import java.security.MessageDigest
+import java.util.Locale
 
 class PCloudAudioSource internal constructor(
     private val client: ApiClient,
     private val metadataTransport: PCloudMetadataTransport,
     override val id: SourceId = SourceId("pcloud"),
+    private val streamTransport: PCloudStreamTransport = SdkPCloudStreamTransport(client),
 ) : AudioSource, MetadataContentSource {
     constructor(
         client: ApiClient,
@@ -80,12 +84,11 @@ class PCloudAudioSource internal constructor(
         }
 
         try {
-            val remoteFile = client.loadFile(parsed.numericId).execute()
-            val link = client.createFileLink(remoteFile, DownloadOptions.DEFAULT).execute()
+            val capability = streamTransport.resolve(parsed.numericId)
             StreamHandle(
-                url = link.bestUrl().toExternalForm(),
-                expiresAtEpochMillis = link.expirationDate()?.time,
-                contentType = classifyPCloudMedia(remoteFile.name(), remoteFile.contentType()).playbackMimeType,
+                url = validatePCloudStreamUrl(capability.url, capability.candidateUrls),
+                expiresAtEpochMillis = capability.expiresAtEpochMillis,
+                contentType = classifyPCloudMedia(capability.fileName, capability.contentType).playbackMimeType,
             )
         } catch (error: Exception) {
             if (error is CancellationException) throw error
@@ -257,6 +260,93 @@ private fun File.sha256(): String {
         }
     }
     return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+
+/**
+ * Validate a just-in-time playback capability before returning it to a player.
+ *
+ * pCloud's authenticated getfilelink response supplies an ordered list of content
+ * server hosts. The SDK turns each host plus the same response path into an HTTPS
+ * URL; bestUrl() is the first entry and urls() contains the rotation alternatives.
+ * Accept dynamically assigned pCloud subdomains rather than maintaining a brittle
+ * CDN hostname list, but require a real DNS-label boundary beneath pcloud.com.
+ *
+ * Keep the provider URL opaque after validation: rebuilding it from URI components
+ * could change signed query octets and invalidate the capability.
+ */
+internal fun validatePCloudStreamUrl(url: URL, candidateUrls: List<URL>): String {
+    val uri = try {
+        url.toURI()
+    } catch (_: Exception) {
+        throw unsafePCloudStreamCapability()
+    }
+    val normalizedHost = uri.host?.let(::canonicalPCloudHost)
+    val isProviderCandidate = candidateUrls.any { candidate ->
+        candidate.toExternalForm() == url.toExternalForm()
+    }
+    if (!uri.isAbsolute || uri.isOpaque ||
+        !uri.scheme.equals("https", ignoreCase = true) ||
+        normalizedHost == null ||
+        !isPCloudContentHost(normalizedHost) ||
+        (uri.port != -1 && uri.port != 443) ||
+        uri.rawUserInfo != null ||
+        uri.rawFragment != null ||
+        uri.rawPath.isNullOrEmpty() || !uri.rawPath.startsWith("/") ||
+        !isProviderCandidate
+    ) {
+        throw unsafePCloudStreamCapability()
+    }
+    return url.toExternalForm()
+}
+
+private fun canonicalPCloudHost(host: String): String? = runCatching {
+    // A single terminal DNS root dot is equivalent; extra/empty labels are rejected
+    // by IDN's STD3 rules rather than silently trimmed into a trusted hostname.
+    IDN.toASCII(host.removeSuffix("."), IDN.USE_STD3_ASCII_RULES).lowercase(Locale.ROOT)
+}.getOrNull()
+
+private fun isPCloudContentHost(host: String): Boolean {
+    val labels = host.split('.')
+    return labels.size >= 2 && labels[labels.lastIndex - 1] == "pcloud" && labels.last() == "com"
+}
+
+private fun unsafePCloudStreamCapability() = StreamResolutionException(
+    StreamResolutionFailureKind.TRANSIENT,
+    "pCloud returned an unsafe stream capability",
+)
+
+internal data class PCloudStreamCapability(
+    val fileName: String,
+    val contentType: String?,
+    val url: URL,
+    val candidateUrls: List<URL>,
+    val expiresAtEpochMillis: Long?,
+) {
+    override fun toString(): String =
+        "PCloudStreamCapability(fileName=$fileName, contentType=$contentType, url=<redacted>, " +
+            "expiresAtEpochMillis=$expiresAtEpochMillis)"
+}
+
+internal fun interface PCloudStreamTransport {
+    fun resolve(fileId: Long): PCloudStreamCapability
+}
+
+private class SdkPCloudStreamTransport(
+    private val client: ApiClient,
+) : PCloudStreamTransport {
+    override fun resolve(fileId: Long): PCloudStreamCapability {
+        // Resolve the stable identity for every playback request. Never cache signed URLs.
+        val remoteFile = client.loadFile(fileId).execute()
+        val link = client.createFileLink(remoteFile, DownloadOptions.DEFAULT).execute()
+        return PCloudStreamCapability(
+            fileName = remoteFile.name(),
+            contentType = remoteFile.contentType(),
+            url = link.bestUrl(),
+            candidateUrls = link.urls(),
+            expiresAtEpochMillis = link.expirationDate()?.time,
+        )
+    }
 }
 
 internal data class PCloudMetadataSnapshot(

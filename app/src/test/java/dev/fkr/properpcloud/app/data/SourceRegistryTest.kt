@@ -34,6 +34,31 @@ class SourceRegistryTest {
         assertEquals(SourceId(SourceKind.NONE.id), registry.current.value.id)
     }
 
+    @Test
+    fun disconnectRevokesRoutesAndRejectsLateCapabilityFromOldSource() {
+        val registry = SourceRegistry(FakeSource(), RecordingSessionStore(), RecordingServerSessionStore())
+        registry.installPCloud(PCloudSession("synthetic", "api.pcloud.com", 7))
+        val oldSource = requireNotNull(registry.source(SourceId(SourceKind.PCLOUD.id)))
+        val handle = StreamHandle("https://c1.pcloud.com/audio?sig=synthetic")
+        val route = registry.routePCloudPlayback(oldSource, handle)
+        registry.disconnectPCloudLocally()
+        registry.installPCloud(PCloudSession("synthetic-new", "api.pcloud.com", 7))
+        try {
+            org.junit.Assert.assertThrows(dev.fkr.properpcloud.core.model.StreamResolutionException::class.java) {
+                registry.routePCloudPlayback(oldSource, handle)
+            }
+            org.junit.Assert.assertThrows(java.io.IOException::class.java) {
+                java.net.Socket().use { socket ->
+                    val uri = java.net.URI(route.url)
+                    socket.connect(java.net.InetSocketAddress(uri.host, uri.port), 1_000)
+                }
+            }
+        } finally {
+            route.close()
+            registry.disconnectPCloudLocally()
+        }
+    }
+
     private class RecordingServerSessionStore : ServerCatalogSessionStore {
         var session: ServerCatalogSession? = null
         var cleared = false
