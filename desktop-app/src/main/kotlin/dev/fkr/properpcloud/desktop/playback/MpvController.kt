@@ -169,19 +169,22 @@ class MpvController(
             }
             action()
         }
-        expectedIdle.set(false)
-        mutableState.value = mutableState.value.copy(
-            idle = false,
-            eofReached = false,
-            error = null,
-            unexpectedExit = false,
-            restartAvailable = false,
-            streamFailure = false,
-            resumeAfterRestart = false,
-            failureKind = MpvFailureKind.NONE,
-        )
         try {
             currentLoad {
+                // loadfile inherits mpv's current pause state. Pause before replacing a
+                // playing item, not after file-loaded, so preparation is never audible.
+                expectedIdle.set(true)
+                command(listOf("set_property", "pause", true))
+                mutableState.value = mutableState.value.copy(
+                    paused = true,
+                    eofReached = false,
+                    error = null,
+                    unexpectedExit = false,
+                    restartAvailable = false,
+                    streamFailure = false,
+                    resumeAfterRestart = false,
+                    failureKind = MpvFailureKind.NONE,
+                )
                 val loadReply = command(listOf("loadfile", playbackUrl, "replace"))
                 val entryId = loadReply?.get("data")?.takeIf { it.isJsonObject }
                     ?.asJsonObject?.get("playlist_entry_id")?.takeUnless { it.isJsonNull }?.asLong
@@ -204,34 +207,35 @@ class MpvController(
             val hasAudio = mpvTrackListHasAudio(tracks)
             if (!hasAudio) {
                 val failure = MpvPlaybackException(MpvFailureKind.NO_AUDIO)
-                mutableState.value = mutableState.value.copy(
-                    idle = true,
-                    paused = true,
-                    error = failure.message,
-                    streamFailure = true,
-                    restartAvailable = false,
-                    failureKind = failure.kind,
-                )
-                expectedIdle.set(true)
-                runCatching { currentLoad { command(listOf("stop")) } }
+                currentLoad {
+                    mutableState.value = mutableState.value.copy(
+                        idle = true,
+                        paused = true,
+                        error = failure.message,
+                        streamFailure = true,
+                        restartAvailable = false,
+                        failureKind = failure.kind,
+                    )
+                }
                 throw failure
             }
             currentLoad {
                 if (resumeMillis > 0) command(listOf("seek", resumeMillis / 1_000.0, "absolute+exact"))
                 command(listOf("set_property", "pause", !play))
+                expectedIdle.set(false)
+                mutableState.value = mutableState.value.copy(
+                    idle = false,
+                    paused = !play,
+                    eofReached = false,
+                    error = null,
+                    unexpectedExit = false,
+                    restartAvailable = false,
+                    streamFailure = false,
+                    resumeAfterRestart = false,
+                    failureKind = MpvFailureKind.NONE,
+                )
+                succeeded = true
             }
-            mutableState.value = mutableState.value.copy(
-                idle = false,
-                paused = !play,
-                eofReached = false,
-                error = null,
-                unexpectedExit = false,
-                restartAvailable = false,
-                streamFailure = false,
-                resumeAfterRestart = false,
-                failureKind = MpvFailureKind.NONE,
-            )
-            succeeded = true
         } finally {
             synchronized(playbackRouteLock) {
                 pendingLoad.compareAndSet(pending, null)
@@ -239,6 +243,10 @@ class MpvController(
                     activePlaylistEntryId = null
                     activePCloudRoute?.close()
                     activePCloudRoute = null
+                    expectedIdle.set(true)
+                    // A failed seek/prepare must not leave the newly opened local file
+                    // or buffered remote stream running. Never stop a replacement load.
+                    if (process?.isAlive == true) runCatching { command(listOf("stop")) }
                 }
             }
         }

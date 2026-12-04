@@ -64,7 +64,7 @@ linux_client:
         mkv: audio-bearing Matroska candidate; actual audio track is verified at load
         codec_guarantee: none; actual decoding depends on host mpv capabilities
         metadata_tag_scanner: conservative supported-format policy remains unchanged
-      resume: generation-correlated start-file/file-loaded event gate before absolute resume seek
+      resume: pause before loadfile; generation-correlated start-file/file-loaded event gate before absolute resume seek; unpause only after preparation succeeds; stop a failed owned load without stopping a newer replacement
       failures: missing-audio, unsupported-codec, invalid-container, and transient-network are separately classified with redacted user-facing messages
       incidental_video: disabled; no second unmanaged video surface is created
       unsupported_product_capabilities:
