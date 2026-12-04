@@ -11,6 +11,31 @@ import java.nio.file.Path
 
 class LibraryScannerTest {
     @Test
+    fun `scanner retains generic files and preserves source neutral audio mime`() {
+        val scratch = testDirectory("mime-classification-")
+        try {
+            val mount = Files.createDirectories(scratch.resolve("mount"))
+            Files.writeString(mount.resolve("track.mp3"), "invalid audio but known suffix")
+            Files.writeString(mount.resolve("notes.txt"), "plain text")
+            Files.writeString(mount.resolve("unknown.unknown_extension_52d823ef"), "unknown type")
+            CatalogRepository(scratch.resolve("library.db")).use { repository ->
+                LibraryScanner(mount, repository).scan()
+                val audio = repository.existingByPath("track.mp3")!!
+                assertEquals("audio", audio.kind)
+                assertEquals("audio/mpeg", audio.contentType)
+                val plain = repository.existingByPath("notes.txt")!!
+                assertEquals("file", plain.kind)
+                assertEquals("text/plain", plain.contentType)
+                val unknown = repository.existingByPath("unknown.unknown_extension_52d823ef")!!
+                assertEquals("file", unknown.kind)
+                assertTrue(unknown.contentType == null || unknown.contentType == "application/octet-stream")
+            }
+        } finally {
+            scratch.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `second scan reuses unchanged audio and duplicate fingerprints remain queryable`() {
         val scratch = testDirectory("scanner-")
         try {

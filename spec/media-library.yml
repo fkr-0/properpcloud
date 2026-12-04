@@ -104,6 +104,14 @@ media_library:
       catalog/filesystem empty files, broken symlinks, partial uploads, untracked media,
       and unreferenced catalog entries
     cleanup_mutation: forbidden; deletion remains an explicit separate operator decision
+    traversal_failure: >-
+      Cleanup and existing-media adoption fail closed on os.walk errors (including
+      permission errors and mount loss), returning nonzero CLI status rather than
+      presenting an incomplete scan as successful.
+    adoption_memory_bound: >-
+      Known catalog paths are queried through SQLite instead of materializing a set;
+      adoption candidate staging is capped at 10000 files per invocation, with
+      an explicit error before any catalog writes if the limit is exceeded.
     existing_media_adoption:
       default_mode: dry_run
       execute_flag: --execute

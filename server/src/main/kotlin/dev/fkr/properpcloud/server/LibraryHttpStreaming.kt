@@ -9,7 +9,7 @@ internal class RangeNotSatisfiableException(message: String) : IllegalArgumentEx
 
 internal fun parseByteRange(header: String?, size: Long): LongRange? {
     require(size >= 0) { "file size must not be negative" }
-    if (header.isNullOrBlank()) return null
+    if (header == null) return null
     require(header.startsWith("bytes=") && ',' !in header) { "unsupported Range header" }
 
     val raw = header.removePrefix("bytes=")

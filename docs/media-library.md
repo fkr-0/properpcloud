@@ -252,6 +252,13 @@ filesystem objects, broken symlinks, interrupted `.part-*`/`.tmp-*` uploads, med
 present on pCloud but absent from the catalog, and cataloged objects with no remaining
 source provenance. It never deletes cloud media automatically.
 
+Cleanup and existing-media adoption treat inaccessible directories, permission failures,
+mount loss, and other `os.walk` errors as **incomplete scans**: they abort with a
+nonzero CLI exit code rather than reporting a partial traversal as successful.
+Adoption queries known paths through SQLite instead of loading the entire catalog into
+memory, and limits each invocation to 10,000 new candidates. Use `--prefix` to
+narrow larger adoptions. Candidate overflow aborts before catalog mutation.
+
 ## Backup strategy
 
 pCloud is a storage destination and synchronization service; treat it as one copy, not

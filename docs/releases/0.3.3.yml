@@ -1,0 +1,10 @@
+version: 0.3.3
+tag: v0.3.3
+status: candidate
+base_release: v0.3.2
+date: 2026-12-04
+objective: Consolidate post-tag security fixes and harden media-library traversal and server range semantics.
+verification:
+  - Full integrated candidate verification pending.
+known_limits:
+  - Local candidate only; not tagged or published.

@@ -1165,6 +1165,14 @@ def space_report(db: LibraryDatabase) -> dict[str, Any]:
     return {"physical": dict(physical), "by_type": by_type, "by_source": by_source}
 
 
+def fail_walk(error: OSError) -> None:
+    """Never report a partial filesystem traversal as complete."""
+    raise OSError(f"incomplete media-library traversal: {error}") from error
+
+
+MAX_ADOPTION_CANDIDATES = 10000
+
+
 def cleanup_report(db: LibraryDatabase, root: Path, limit: int = 1000) -> dict[str, Any]:
     limit = max(1, limit)
     exact_duplicates = [dict(row) for row in db.connection.execute(
@@ -1215,7 +1223,7 @@ def cleanup_report(db: LibraryDatabase, root: Path, limit: int = 1000) -> dict[s
     partial_uploads: list[str] = []
     partial_upload_count = 0
     media_roots = {"audio", "video", "images", "documents"}
-    for base, dirnames, filenames in os.walk(root, followlinks=False):
+    for base, dirnames, filenames in os.walk(root, followlinks=False, onerror=fail_walk):
         for name in dirnames + filenames:
             path = Path(base) / name
             relative = str(path.relative_to(root)).replace(os.sep, "/")
@@ -1291,16 +1299,15 @@ def adopt_existing_media(
     invalid_prefixes = [prefix for prefix in normalized_prefixes if prefix not in LIBRARY_DIRS or prefix.startswith("metadata/")]
     if invalid_prefixes:
         raise ValueError("invalid media-library prefix: " + ", ".join(sorted(invalid_prefixes)))
-    known = {row[0] for row in db.connection.execute("SELECT library_path FROM library_files")}
     candidates: list[tuple[Path, str, str, str, int, int]] = []
     skipped_unsupported = 0
-    for base, _, filenames in os.walk(root, followlinks=False):
+    for base, _, filenames in os.walk(root, followlinks=False, onerror=fail_walk):
         for name in filenames:
             if ".part-" in name or ".tmp-" in name or ".properpcloud-partial-" in name:
                 continue
             path = Path(base) / name
             relative = str(path.relative_to(root)).replace(os.sep, "/")
-            if relative in known:
+            if db.connection.execute("SELECT 1 FROM library_files WHERE library_path=?", (relative,)).fetchone():
                 continue
             if normalized_prefixes and not any(
                 relative == prefix or relative.startswith(prefix + "/") for prefix in normalized_prefixes
@@ -1313,6 +1320,8 @@ def adopt_existing_media(
                 continue
             media_type, subtype = location
             stat = path.stat()
+            if len(candidates) >= MAX_ADOPTION_CANDIDATES:
+                raise ValueError(f"adoption candidate limit exceeded ({MAX_ADOPTION_CANDIDATES}); narrow --prefix")
             candidates.append((path, relative, media_type, subtype, stat.st_size, stat.st_mtime_ns))
 
     summary: dict[str, Any] = {
@@ -1669,6 +1678,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "publish":
             print(db.publish_snapshot(args.library_root))
         return 0
+    except (OSError, ValueError) as error:
+        print(f"media-library: {error}", file=sys.stderr)
+        return 4
     finally:
         if db is not None:
             db.close()

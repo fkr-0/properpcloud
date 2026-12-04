@@ -72,7 +72,7 @@ HTTP endpoints:
 | `POST /api/v1/library/stream-link?id=...` | mint a short-lived local stream ticket |
 | `POST /api/v1/pcloud/folders/create?parentId=...&name=...` | create a pCloud folder through the REST client |
 
-The stream endpoint implements single byte ranges so Media3/mpv can seek against mounted/cache-backed bytes.
+The stream endpoint implements single byte ranges so Media3/mpv can seek against mounted/cache-backed bytes. `GET` supports bounded (`bytes=2-4`), open-ended (`bytes=2-`) and suffix (`bytes=-3`) ranges, clipping a range's end to the file size. Satisfiable ranges return `206` with `Content-Range`; unsatisfiable single ranges return `416` with `Content-Range: bytes */<size>`. Malformed range syntax and multipart ranges are rejected with `400` (multipart streaming is not supported). `HEAD` ignores `Range` and returns the complete representation's `200` headers with no body. Empty files return an ordinary `200` with zero content length unless a range was requested. Stream responses propagate catalog MIME when known, otherwise `application/octet-stream`; catalog metadata retains unknown MIME as unknown. Tickets are short-lived and responses are `no-store`.
 
 ## 6. systemd user services
 

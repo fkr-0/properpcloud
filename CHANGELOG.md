@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-04
+
 ### Security
 
 - Stream reads now open every mount-root, intermediate-directory, and final-file component through descriptor-relative `SecureDirectoryStream` operations with `NOFOLLOW_LINKS`; providers without that capability fail closed instead of falling back to check-then-open path access.
@@ -22,11 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Flatpak host bridge contract: 5 tests passed; desktop-test passed; linux-ci passed after the bridge and event-readiness fixes.
 
-### Testing
-
 - Added HTTP regression tests for intermediate-symlink escape and stale stream tickets after mount loss, plus descriptor-level symlink/traversal tests and deterministic single-flight health-cache tests.
 - Server test suite: 20 tests passed, 0 failures, 0 errors, 0 skipped.
 
+
+### Fixed
+
+- Reject incomplete media-library cleanup and adoption scans; bound adoption candidates and query known paths through SQLite.
+- Harden mounted-library scans and HTTP byte-range, HEAD, MIME and empty-file behavior, with regression tests.
 
 ## [0.3.2] - 2026-11-21
 
@@ -1021,7 +1026,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Live pCloud OAuth, folder UI, persisted queue/progress, and production playback flows
   are intentionally scheduled for `0.1.0`.
 
-[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/fkr-0/properpcloud/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/fkr-0/properpcloud/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/fkr-0/properpcloud/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/fkr-0/properpcloud/compare/v0.2.0-rc.11...v0.3.0

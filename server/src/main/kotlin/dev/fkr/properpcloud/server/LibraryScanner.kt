@@ -102,7 +102,7 @@ class LibraryScanner(
                         } catch (error: Throwable) {
                             errors += 1
                             val basic = basicFileEntry(path, relative, size, modified, generation)
-                            repository.upsert(if (isAudio(path)) {
+                            repository.upsert(if (isAudio(path, basic.contentType)) {
                                 basic.copy(
                                     kind = "audio",
                                     contentHash = runCatching { sha256(path) }.getOrNull(),
@@ -135,7 +135,7 @@ class LibraryScanner(
 
     private fun scanFile(path: Path, relative: String, size: Long, modified: Long, generation: Long): CatalogEntry {
         val basic = basicFileEntry(path, relative, size, modified, generation)
-        if (!isAudio(path)) return basic
+        if (!isAudio(path, basic.contentType)) return basic
         val file = path.toFile()
         val snapshot = tagToolkit.inspect(file)
         val technical = readTechnicalAudioHeader(file)
@@ -175,7 +175,7 @@ class LibraryScanner(
             sizeBytes = size,
             modifiedAtEpochMillis = modified,
             providerFileId = provider?.fileId,
-            contentType = runCatching { Files.probeContentType(path) }.getOrNull(),
+            contentType = contentType(path),
             scanGeneration = generation,
         )
     }
@@ -193,7 +193,17 @@ class LibraryScanner(
         else -> "catalog:local:${if (folder) "folder" else "file"}:${sha256Text(relative).take(32)}"
     }
 
-    private fun isAudio(path: Path): Boolean = path.extension.lowercase() in AUDIO_EXTENSIONS
+    private fun isAudio(path: Path, mime: String?): Boolean =
+        path.extension.lowercase() in AUDIO_EXTENSIONS || mime?.lowercase()?.startsWith("audio/") == true
+
+    private fun contentType(path: Path): String? {
+        val detected = runCatching { Files.probeContentType(path) }.getOrNull()
+        // A generic probe result is not evidence of a precise format. For
+        // known audio suffixes use the source-neutral media type instead.
+        return if (detected.isNullOrBlank() || detected == "application/octet-stream") {
+            AUDIO_MIME_BY_EXTENSION[path.extension.lowercase()] ?: detected
+        } else detected
+    }
 
     private fun parseLeadingInt(value: String?): Int? = value
         ?.trim()
@@ -266,5 +276,11 @@ class LibraryScanner(
     companion object {
         const val ROOT_NODE_ID = "catalog:root"
         val AUDIO_EXTENSIONS = setOf("aac", "aif", "aiff", "alac", "flac", "m4a", "m4b", "mp3", "oga", "ogg", "opus", "wav", "wma")
+        private val AUDIO_MIME_BY_EXTENSION = mapOf(
+            "aac" to "audio/aac", "aif" to "audio/aiff", "aiff" to "audio/aiff",
+            "flac" to "audio/flac", "m4a" to "audio/mp4", "m4b" to "audio/mp4",
+            "mp3" to "audio/mpeg", "oga" to "audio/ogg", "ogg" to "audio/ogg",
+            "opus" to "audio/ogg", "wav" to "audio/wav", "wma" to "audio/x-ms-wma",
+        )
     }
 }

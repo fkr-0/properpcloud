@@ -218,10 +218,11 @@ class LibraryHttpServer(
     private fun streamOpened(exchange: HttpExchange, entry: CatalogEntry, channel: SeekableByteChannel) {
         val size = channel.size()
         val range = try {
-            parseByteRange(exchange.requestHeaders.getFirst("Range"), size)
+            parseByteRange(if (exchange.requestMethod == "HEAD") null else exchange.requestHeaders.getFirst("Range"), size)
         } catch (_: RangeNotSatisfiableException) {
             exchange.responseHeaders.set("Accept-Ranges", "bytes")
             exchange.responseHeaders.set("Content-Range", "bytes */$size")
+            exchange.responseHeaders.set("Cache-Control", "private, no-store")
             return json(exchange, 416, mapOf("error" to "range_not_satisfiable"))
         }
         exchange.responseHeaders.set("Accept-Ranges", "bytes")
@@ -238,7 +239,9 @@ class LibraryHttpServer(
             exchange.sendResponseHeaders(if (range == null) 200 else 206, -1)
             return
         }
-        exchange.sendResponseHeaders(if (range == null) 200 else 206, length)
+        // HttpServer interprets length=0 as chunked, not an empty fixed body.
+        if (length == 0L) exchange.responseHeaders.set("Content-Length", "0")
+        exchange.sendResponseHeaders(if (range == null) 200 else 206, if (length == 0L) -1 else length)
         channel.position(start)
         copyBounded(channel, exchange.responseBody, length)
     }

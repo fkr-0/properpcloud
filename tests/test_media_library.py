@@ -1,4 +1,7 @@
+import contextlib
+import errno
 import importlib.util
+import io
 import json
 import os
 import sqlite3
@@ -157,6 +160,73 @@ class MediaLibraryTest(unittest.TestCase):
             self.assertEqual({"a" * 64}, {item["source_hash"] for item in provenance})
         finally:
             db.close()
+
+    def test_mount_loss_during_walk_fails_closed_for_cleanup_and_adoption(self):
+        """A disconnected mount must not produce a partial successful report."""
+        from unittest.mock import patch
+
+        available = self.library_root / "audio/music/available.wav"
+        available.parent.mkdir(parents=True)
+        available.write_bytes(b"RIFFsynthetic")
+
+        def disconnected_walk(root, *, onerror, **kwargs):
+            self.assertFalse(kwargs["followlinks"])
+            yield str(available.parent), [], [available.name]
+            onerror(OSError(errno.ENOTCONN, "Transport endpoint is not connected", str(root / "audio")))
+            # os.walk normally stops when onerror raises; never deliver partial success.
+            yield str(root / "audio"), [], ["lost.wav"]
+
+        db = ml.LibraryDatabase(self.state_db)
+        try:
+            with patch.object(ml.os, "walk", side_effect=disconnected_walk):
+                for operation in (
+                    lambda: ml.cleanup_report(db, self.library_root),
+                    lambda: ml.adopt_existing_media(db, self.library_root, execute=False, hashes=False),
+                    lambda: ml.adopt_existing_media(db, self.library_root, execute=True, hashes=False),
+                ):
+                    with self.subTest(operation=operation):
+                        with self.assertRaisesRegex(OSError, "incomplete media-library traversal") as caught:
+                            operation()
+                        self.assertEqual(errno.ENOTCONN, caught.exception.__cause__.errno)
+            self.assertEqual(0, db.connection.execute("SELECT COUNT(*) FROM library_files").fetchone()[0])
+        finally:
+            db.close()
+
+    def test_mount_loss_cli_exit_code_and_no_partial_success_output(self):
+        """Both maintenance commands report a traversal failure with exit 4."""
+        from unittest.mock import patch
+
+        def disconnected_walk(root, *, onerror, **kwargs):
+            yield str(root), [], []
+            onerror(OSError(errno.ENOTCONN, "Transport endpoint is not connected", str(root / "audio")))
+
+        for command in (("cleanup",), ("adopt-existing",), ("adopt-existing", "--execute")):
+            with self.subTest(command=command):
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with (
+                    patch.object(ml, "validate_storage_boundary"),
+                    patch.object(ml, "acquire_writer_lock", return_value=object()),
+                    patch.object(ml, "release_writer_lock"),
+                    patch.object(ml.os, "walk", side_effect=disconnected_walk),
+                    patch.object(ml.LibraryDatabase, "publish_snapshot") as publish,
+                    contextlib.redirect_stdout(stdout),
+                    contextlib.redirect_stderr(stderr),
+                ):
+                    status = ml.main([
+                        "--library-root", str(self.library_root),
+                        "--state-db", str(self.state_db),
+                        *command,
+                    ])
+                self.assertEqual(4, status)
+                self.assertEqual("", stdout.getvalue())
+                self.assertIn("incomplete media-library traversal", stderr.getvalue())
+                self.assertIn("Transport endpoint is not connected", stderr.getvalue())
+                publish.assert_not_called()
+                db = ml.LibraryDatabase(self.state_db)
+                try:
+                    self.assertEqual(0, db.connection.execute("SELECT COUNT(*) FROM library_files").fetchone()[0])
+                finally:
+                    db.close()
 
     def test_music_ingest_sync_reports_missing_destination_without_cataloguing_it(self):
         music_state = self.root / "missing-music.sqlite3"
@@ -590,6 +660,39 @@ class MediaLibraryTest(unittest.TestCase):
             )
             self.assertEqual(0, report["adopted"])
             self.assertEqual(1, report["skipped_unsupported"])
+        finally:
+            db.close()
+
+    def test_maintenance_walk_errors_fail_closed(self):
+        from unittest.mock import patch
+
+        def broken_walk(*args, **kwargs):
+            kwargs["onerror"](PermissionError(13, "permission denied", "synthetic/subdir"))
+            yield from ()
+
+        db = ml.LibraryDatabase(self.state_db)
+        try:
+            with patch.object(ml.os, "walk", side_effect=broken_walk):
+                with self.assertRaisesRegex(OSError, "incomplete media-library traversal"):
+                    ml.cleanup_report(db, self.library_root)
+                with self.assertRaisesRegex(OSError, "incomplete media-library traversal"):
+                    ml.adopt_existing_media(db, self.library_root, execute=True, hashes=False)
+            self.assertEqual(0, db.connection.execute("SELECT COUNT(*) FROM library_files").fetchone()[0])
+        finally:
+            db.close()
+
+    def test_adoption_candidate_limit_is_atomic(self):
+        from unittest.mock import patch
+
+        first = self.library_root / "audio/music/track.wav"
+        first.parent.mkdir(parents=True, exist_ok=True)
+        first.write_bytes(b"RIFF")
+        db = ml.LibraryDatabase(self.state_db)
+        try:
+            with patch.object(ml, "MAX_ADOPTION_CANDIDATES", 0):
+                with self.assertRaisesRegex(ValueError, "candidate limit exceeded"):
+                    ml.adopt_existing_media(db, self.library_root, execute=True, hashes=False)
+            self.assertEqual(0, db.connection.execute("SELECT COUNT(*) FROM library_files").fetchone()[0])
         finally:
             db.close()
 

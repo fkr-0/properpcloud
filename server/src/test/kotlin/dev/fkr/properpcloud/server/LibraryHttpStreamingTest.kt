@@ -14,7 +14,7 @@ class LibraryHttpStreamingTest {
     @Test
     fun absentRangeStreamsWholeFile() {
         assertNull(parseByteRange(null, 10))
-        assertNull(parseByteRange("", 10))
+        assertThrows(IllegalArgumentException::class.java) { parseByteRange("", 10) }
     }
 
     @Test
