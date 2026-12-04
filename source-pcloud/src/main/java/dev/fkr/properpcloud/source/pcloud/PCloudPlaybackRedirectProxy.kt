@@ -339,6 +339,7 @@ class PCloudPlaybackRedirectProxy(
     private fun handle(request: ActiveRequest, headersRead: () -> Unit) {
         request.socket.use { client ->
             var responseCommitted = false
+            var headRequest = false
             try {
                 client.soTimeout = CLIENT_READ_TIMEOUT_MILLIS
                 val input = BufferedInputStream(client.getInputStream())
@@ -346,24 +347,25 @@ class PCloudPlaybackRedirectProxy(
                 val requestLine = readLine(input, MAX_REQUEST_LINE_BYTES) ?: return
                 val requestParts = requestLine.split(' ')
                 if (requestParts.size != 3 || requestParts[2] !in setOf("HTTP/1.0", "HTTP/1.1")) {
-                    writeError(output, 400, "Bad Request"); return
+                    writeError(output, 400, "Bad Request", headRequest); return
                 }
                 val method = requestParts[0]
-                if (method !in setOf("GET", "HEAD")) { writeError(output, 405, "Method Not Allowed"); return }
+                headRequest = method == "HEAD"
+                if (method !in setOf("GET", "HEAD")) { writeError(output, 405, "Method Not Allowed", headRequest); return }
                 val path = requestParts[1]
                 val token = path.removePrefix("/stream/")
                 if (!path.startsWith("/stream/") || !token.matches(Regex("[a-f0-9]{32}"))) {
-                    writeError(output, 404, "Not Found"); return
+                    writeError(output, 404, "Not Found", headRequest); return
                 }
                 val upstreamUrl = routeUrl(token, request)
-                if (upstreamUrl == null) { writeError(output, 403, "Forbidden"); return }
+                if (upstreamUrl == null) { writeError(output, 403, "Forbidden", headRequest); return }
                 val requestHeaders = readHeaders(input)
-                if (requestHeaders == null) { writeError(output, 400, "Bad Request"); return }
+                if (requestHeaders == null) { writeError(output, 400, "Bad Request", headRequest); return }
                 if (requestHeaders.keys.any { it.equals("Transfer-Encoding", true) } ||
                     requestHeaders.entries.any { (name, values) ->
                         name.equals("Content-Length", true) && values.any { it.toLongOrNull() != 0L }
                     }
-                ) { writeError(output, 400, "Bad Request"); return }
+                ) { writeError(output, 400, "Bad Request", headRequest); return }
                 headersRead()
                 val forwardingHeaders = playbackRequestHeaders(requestHeaders)
                 val scopedSource = PCloudRedirectResponseSource { uri, verb, headers ->
@@ -385,7 +387,7 @@ class PCloudPlaybackRedirectProxy(
                     // A missing CDN capability is not proof of missing provider media.
                     // Expose an access failure so both clients renew by stable identity.
                     if (it.response.statusCode in setOf(404, 410)) {
-                        writeError(output, 403, "Forbidden")
+                        writeError(output, 403, "Forbidden", headRequest)
                         return@use
                     }
                     writeUpstreamResponse(output, it.response, method) {
@@ -395,11 +397,11 @@ class PCloudPlaybackRedirectProxy(
                 }
             } catch (_: PCloudRedirectException) {
                 if (!responseCommitted) {
-                    runCatching { writeError(BufferedOutputStream(client.getOutputStream()), 502, "Bad Gateway") }
+                    runCatching { writeError(BufferedOutputStream(client.getOutputStream()), 502, "Bad Gateway", headRequest) }
                 }
             } catch (_: Exception) {
                 if (!responseCommitted) {
-                    runCatching { writeError(BufferedOutputStream(client.getOutputStream()), 502, "Bad Gateway") }
+                    runCatching { writeError(BufferedOutputStream(client.getOutputStream()), 502, "Bad Gateway", headRequest) }
                 }
             }
         }
@@ -443,44 +445,67 @@ class PCloudPlaybackRedirectProxy(
         method: String,
         onHeadersCommitted: () -> Unit,
     ) {
+        val lengths = response.headerValues("Content-Length")
+            .flatMap { it.split(',') }.map { it.trim() }
+        val contentLength = lengths.firstOrNull()?.toLongOrNull()
+        if (lengths.isNotEmpty() && (contentLength == null || contentLength < 0 ||
+                lengths.any { it.isEmpty() || it.any { digit -> digit !in '0'..'9' } || it.toLongOrNull() != contentLength })) {
+            throw IOException("invalid upstream content length")
+        }
+        val bodyAllowed = method != "HEAD" && response.statusCode !in 100..199 &&
+            response.statusCode !in setOf(204, 205, 304)
+        val chunked = bodyAllowed && contentLength == null && response.body != null
         onHeadersCommitted()
         output.write("HTTP/1.1 ${response.statusCode} ${reasonPhrase(response.statusCode)}\r\n".toByteArray(StandardCharsets.ISO_8859_1))
-        val contentLength = response.headerValues("Content-Length").firstOrNull()?.toLongOrNull()
         response.headers.filterKeys { it.lowercase(Locale.ROOT) in RESPONSE_HEADER_ALLOWLIST }
             .forEach { (name, values) ->
-                if (!name.equals("Content-Length", true) && !name.equals("Transfer-Encoding", true)) {
-                    values.filter { value -> value.none { it == '\r' || it == '\n' } }.forEach { value ->
-                        output.write("$name: $value\r\n".toByteArray(StandardCharsets.ISO_8859_1))
-                    }
+                values.filter { value -> value.none { it == '\r' || it == '\n' } }.forEach { value ->
+                    output.write("$name: $value\r\n".toByteArray(StandardCharsets.ISO_8859_1))
                 }
             }
-        if (contentLength != null && contentLength >= 0) {
+        if (response.statusCode == 205) {
+            output.write("Content-Length: 0\r\n".toByteArray(StandardCharsets.ISO_8859_1))
+        } else if (response.statusCode !in 100..199 && response.statusCode != 204 && contentLength != null) {
             output.write("Content-Length: $contentLength\r\n".toByteArray(StandardCharsets.ISO_8859_1))
-        } else if (method != "HEAD" && response.body != null) {
+        } else if (chunked) {
             output.write("Transfer-Encoding: chunked\r\n".toByteArray(StandardCharsets.ISO_8859_1))
         }
-        output.write("Connection: close\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1))
-        if (method != "HEAD") response.body?.use { body ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val read = body.read(buffer)
-                if (read < 0) break
-                if (read == 0) continue
-                val chunked = contentLength == null || contentLength < 0
-                if (chunked) output.write("${read.toString(16)}\r\n".toByteArray(StandardCharsets.US_ASCII))
-                output.write(buffer, 0, read)
-                if (chunked) output.write("\r\n".toByteArray(StandardCharsets.US_ASCII))
-                output.flush()
+        // A loopback route is an ephemeral capability, not a cacheable media identity.
+        output.write("Cache-Control: no-store\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1))
+        output.flush()
+        if (bodyAllowed) {
+            val body = response.body
+            if (body == null && contentLength != null && contentLength > 0) {
+                throw IOException("missing upstream response body")
             }
-            if (contentLength == null || contentLength < 0) output.write("0\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+            if (body != null) {
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var remaining = contentLength
+                while (remaining == null || remaining > 0) {
+                    val limit = remaining?.coerceAtMost(buffer.size.toLong())?.toInt() ?: buffer.size
+                    val read = body.read(buffer, 0, limit)
+                    if (read < 0) {
+                        if (remaining != null && remaining > 0) throw IOException("truncated upstream response")
+                        break
+                    }
+                    if (read == 0) continue
+                    if (chunked) output.write("${read.toString(16)}\r\n".toByteArray(StandardCharsets.US_ASCII))
+                    output.write(buffer, 0, read)
+                    if (chunked) output.write("\r\n".toByteArray(StandardCharsets.US_ASCII))
+                    remaining = remaining?.minus(read.toLong())
+                    output.flush()
+                }
+                if (chunked) output.write("0\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+            }
         }
         output.flush()
     }
 
-    private fun writeError(output: BufferedOutputStream, status: Int, reason: String) {
+    private fun writeError(output: BufferedOutputStream, status: Int, reason: String, headRequest: Boolean) {
         val body = "pCloud playback request rejected\n".toByteArray(StandardCharsets.UTF_8)
-        output.write("HTTP/1.1 $status $reason\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1))
-        output.write(body); output.flush()
+        output.write("HTTP/1.1 $status $reason\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${body.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1))
+        if (!headRequest) output.write(body)
+        output.flush()
     }
 
     private fun readLine(input: BufferedInputStream, maxBytes: Int): String? {
@@ -529,7 +554,7 @@ class PCloudPlaybackRedirectProxy(
         const val MAX_HEADER_BYTES = 32_768
         const val MAX_ACTIVE_ROUTES = 128
         val RESPONSE_HEADER_ALLOWLIST = setOf(
-            "accept-ranges", "cache-control", "content-disposition", "content-encoding", "content-language",
+            "accept-ranges", "content-disposition", "content-encoding", "content-language",
             "content-range", "content-type", "date", "etag", "expires", "last-modified", "retry-after", "vary",
         )
     }

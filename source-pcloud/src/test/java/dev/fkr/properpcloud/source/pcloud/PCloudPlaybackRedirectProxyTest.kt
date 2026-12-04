@@ -279,6 +279,75 @@ class PCloudPlaybackRedirectProxyTest {
         }
     }
 
+    @Test
+    fun `HEAD errors and bodyless upstream statuses never emit a body`() {
+        for (status in listOf(204, 205, 304)) {
+            PCloudPlaybackRedirectProxy(PCloudRedirectResponseSource { _, _, _ ->
+                PCloudRedirectResponse(status, mapOf("Content-Length" to listOf("4")), ByteArrayInputStream("data".toByteArray()))
+            }).use { proxy ->
+                val route = proxy.register("https://c1.pcloud.com/audio")
+                val success = rawResponse(route)
+                assertTrue(success.startsWith("HTTP/1.1 $status"))
+                when (status) {
+                    204 -> assertFalse(success.contains("Content-Length:", ignoreCase = true))
+                    205 -> assertTrue(success.contains("Content-Length: 0"))
+                    304 -> assertTrue(success.contains("Content-Length: 4"))
+                }
+                assertFalse(success.contains("Transfer-Encoding:", ignoreCase = true))
+                assertEquals("", success.substringAfter("\r\n\r\n"))
+                proxy.release(route)
+                val failure = rawResponse(route, "HEAD")
+                assertTrue(failure.startsWith("HTTP/1.1 403"))
+                assertEquals("", failure.substringAfter("\r\n\r\n"))
+                assertTrue(failure.contains("Cache-Control: no-store"))
+            }
+        }
+    }
+
+    @Test
+    fun `conflicting upstream content lengths fail before committing response`() {
+        for (lengths in listOf(listOf("2", "4"), listOf("+4"), listOf("-1"), listOf("4,"))) {
+            PCloudPlaybackRedirectProxy(PCloudRedirectResponseSource { _, _, _ ->
+                PCloudRedirectResponse(200, mapOf("Content-Length" to lengths), ByteArrayInputStream("data".toByteArray()))
+            }).use { proxy ->
+                assertTrue(rawResponse(proxy.register("https://c1.pcloud.com/audio")).startsWith("HTTP/1.1 502"))
+            }
+        }
+    }
+
+    @Test
+    fun `fixed length relay emits exactly the announced bytes and never caches capability`() {
+        PCloudPlaybackRedirectProxy(PCloudRedirectResponseSource { _, _, _ ->
+            PCloudRedirectResponse(200, mapOf("Content-Length" to listOf("2"), "Cache-Control" to listOf("public, max-age=3600")), ByteArrayInputStream("data".toByteArray()))
+        }).use { proxy ->
+            val response = rawResponse(proxy.register("https://c1.pcloud.com/audio"))
+            assertEquals("da", response.substringAfter("\r\n\r\n"))
+            assertTrue(response.contains("Cache-Control: no-store"))
+            assertFalse(response.contains("max-age"))
+        }
+    }
+
+    @Test
+    fun `truncated fixed length response remains incomplete without a second HTTP response`() {
+        PCloudPlaybackRedirectProxy(PCloudRedirectResponseSource { _, _, _ ->
+            PCloudRedirectResponse(200, mapOf("Content-Length" to listOf("4")), ByteArrayInputStream("da".toByteArray()))
+        }).use { proxy ->
+            val response = rawResponse(proxy.register("https://c1.pcloud.com/audio"))
+            assertTrue(response.startsWith("HTTP/1.1 200"))
+            assertTrue(response.contains("Content-Length: 4"))
+            assertEquals("da", response.substringAfter("\r\n\r\n"))
+        }
+    }
+
+    private fun rawResponse(url: String, method: String = "GET"): String {
+        val uri = URI(url)
+        return java.net.Socket(uri.host, uri.port).use { client ->
+            client.soTimeout = 2_000
+            client.getOutputStream().write("$method ${uri.rawPath} HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
+            client.getInputStream().readBytes().toString(Charsets.ISO_8859_1)
+        }
+    }
+
     private fun resolver(
         requests: MutableList<URI>,
         response: (URI, Int) -> PCloudRedirectResponse,

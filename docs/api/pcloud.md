@@ -78,8 +78,11 @@ Android releases each route on DataSource close or failed open; the desktop revo
 the current route on replacement, invalidation, stop, process exit or failed load.
 Expired/revoked routes and CDN 404/410 return refreshable HTTP 403 rather than
 proving that the stable file is missing. Clients preserve the item and position on
-exhausted capability recovery. Physical-device and live pCloud CDN qualification
-remain external gates.
+exhausted capability recovery. Loopback responses are never cacheable: even upstream
+cache directives are replaced with `Cache-Control: no-store`. The relay validates
+consistent nonnegative Content-Length fields, sends at most the announced byte count,
+and leaves a short read visibly incomplete. HEAD errors and bodyless status responses
+never emit a body. Physical-device and live pCloud CDN qualification remain external gates.
 
 ## Verified metadata download
 

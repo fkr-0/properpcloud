@@ -490,6 +490,7 @@ contracts:
         range_recovery: refresh the ephemeral capability once per cooldown window, restart the same stable item from position zero, preserve queue identity, and surface after the bounded attempt is exhausted
         transient_read_backoff_ms: [250, 500, 1000]
         short_read: fail when EOF arrives before the advertised Content-Length; never report a truncated body as a successful complete response
+        pcloud_proxy_framing: reject conflicting or invalid lengths before committing headers; relay at most the declared bytes, omit bodies for HEAD and bodyless statuses, and forbid caching of loopback capabilities
         rule: invalidate only ephemeral stream location, keep queue/current/position stable, re-resolve from source/node identity under bounded retry
         pcloud_capability: expired, revoked or CDN-missing capabilities are refreshable access failures, not evidence of stable-item absence; exhausted renewal preserves the current item
         permanent: skip an item-specific unplayable entry when a distinct next queue item exists; otherwise surface without an automatic capability-refresh loop
