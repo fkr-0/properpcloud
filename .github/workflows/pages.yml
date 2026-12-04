@@ -48,6 +48,16 @@ jobs:
         working-directory: website
         run: npm audit --omit=dev --audit-level=high
 
+      - name: Resolve published stable releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          published=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -ce '[.[][] | select(.draft == false and .prerelease == false and .published_at != null) | .tag_name] | if length > 0 then . else error("no published stable releases") end')
+          printf 'PROPERPCLOUD_PUBLISHED_RELEASE_TAGS=%s\n' "$published" >> "$GITHUB_ENV"
+
       - name: Build pre-rendered documentation
         working-directory: website
         env:

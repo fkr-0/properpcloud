@@ -23,24 +23,41 @@ async function discoverRepositoryRoot(start = process.env.PROPERPCLOUD_REPOSITOR
 
 const releaseHeading = /^## \[([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\] - (\d{4}-\d{2}-\d{2})$/gm;
 
-export async function readReleaseData(repositoryRoot) {
+function publishedTagsFromEnvironment() {
+  const raw = process.env.PROPERPCLOUD_PUBLISHED_RELEASE_TAGS;
+  if (raw === undefined) return null; // Offline documentation preview only.
+  return JSON.parse(raw);
+}
+
+export async function readReleaseData(repositoryRoot, { publishedTags = publishedTagsFromEnvironment() } = {}) {
   const root = repositoryRoot ? path.resolve(repositoryRoot) : await discoverRepositoryRoot();
   const [workingVersionRaw, changelog] = await Promise.all([
     readFile(path.join(root, 'VERSION'), 'utf8'),
     readFile(path.join(root, 'CHANGELOG.md'), 'utf8'),
   ]);
   const workingVersion = workingVersionRaw.trim();
-  const releases = Array.from(changelog.matchAll(releaseHeading), ([, version, date]) => ({
+  const datedReleases = Array.from(changelog.matchAll(releaseHeading), ([, version, date]) => ({
     version,
     tag: `v${version}`,
     date,
     releaseUrl: `${repositoryUrl}/releases/tag/v${version}`,
   }));
 
-  if (!releases.length) {
+  if (!datedReleases.length) {
     throw new Error('CHANGELOG.md has no dated semantic release section');
   }
 
+  // A dated changelog entry is not publication evidence. Public Pages builds
+  // receive the authoritative set of published stable GitHub release tags.
+  if (publishedTags !== null && (!Array.isArray(publishedTags) ||
+      publishedTags.some(tag => typeof tag !== 'string' || tag.length === 0))) {
+    throw new Error('Published release tags must be an array of non-empty strings');
+  }
+  const releases = publishedTags === null ? datedReleases :
+    datedReleases.filter(release => publishedTags.includes(release.tag));
+  if (!releases.length) {
+    throw new Error('No published stable GitHub release matches the changelog');
+  }
   const latest = releases[0];
   const downloadBase = `${repositoryUrl}/releases/download/${latest.tag}`;
 
