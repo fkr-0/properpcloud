@@ -1,0 +1,39 @@
+version: 0.4.0-rc.1
+tag: v0.4.0-rc.1
+status: candidate
+base_release: v0.3.2
+date: 2026-12-04
+objective: First hands-on testing prerelease for the 0.4 minor line.
+source:
+  previous_candidate: d3f42dba2296e1ddbee5fa711f4f633d840c14d8
+  upstream_main: deaf1abb75c24b07eb41d35d0b7d5e91fe979c12
+  development_checkpoints: [0.3.3, 0.3.4, 0.3.5]
+verification:
+  prior_evidence: docs/releases/0.3.5.yml
+  release_candidate_checks:
+    - make doctor, make release-check, wrapper integrity and actionlint passed.
+    - Full make ci passed; 98 Gradle tasks, 52 executed and 46 up-to-date.
+    - All 409 JVM and Android tests passed; no failures or skips in test reports.
+    - 155 host checks and 59-page documentation build passed.
+    - Debug APK assembled with versionName 0.4.0-rc.1 and versionCode 4000; Android lint passed.
+    - Desktop distribution, clean-profile real mpv/SQLite smoke, four WebM/Matroska playback fixtures and extracted AppImage smoke passed.
+  local_artifacts:
+    debug_apk:
+      path: app/build/outputs/apk/debug/app-debug.apk
+      sha256: 0cc48744f1da2744c96bf8e4ff745f3974308d5933c2d53c49dfc4c25775d114
+      purpose: local debug verification, not signed release evidence
+    appimage:
+      path: build/releases/properpcloud-0.4.0-rc.1-x86_64.AppImage
+      sha256: b551f1bf65dd77e0371d0cd364a1c4c98e64ceeb68c6eac7bd1af320d398364b
+      purpose: local packaging and smoke verification
+  warnings:
+    - Gradle configuration cache warn mode and upstream deprecations were reported.
+    - npm ci reported one moderate advisory.
+    - Pinned Flatpak 25.08 runtime is not installed locally; release workflow owns the Flatpak build and smoke gate.
+known_limits:
+  - Prerelease for hands-on testing, not stable release promotion.
+  - Live pCloud account flows and physical device qualification remain outstanding.
+  - Signed Android release and remote release artifacts must pass the tag-driven CI workflow.
+publication:
+  intended_tag: v0.4.0-rc.1
+  policy: annotated immutable tag, prerelease, never latest stable

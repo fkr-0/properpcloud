@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-rc.1] - 2026-12-04
+
+First testing release for the 0.4 minor line, consolidating the unpublished 0.3.3–0.3.5 development checkpoints since v0.3.2.
+
+### Added
+
+- Source-neutral media manifest evidence and Media3 extraction fixtures for WebM and Matroska.
+- Packaged Linux playback and SQLite restoration smoke coverage.
+
+### Security
+
+- Provider-owned pCloud playback capability proxy with validated HTTPS redirect hops, bounded admission, route revocation, strict HTTP framing, and redacted diagnostics.
+- Descriptor-relative server file access, offline-mount protection, bounded cached health probes and safe library reconciliation.
+
+### Fixed
+
+- Preserve queue identity and position across temporary playback capability failures.
+- Prepare mpv replacements paused, reject stale load events and clean up failed preparations.
+- Resolve one immutable release commit for every packaging job; keep public downloads on published stable releases.
+
+### Changed
+
+- Gradle 9.9.1, AGP 9.5.2, Compose Multiplatform 1.12.2 and Robolectric 4.18.1; verified download retries and wrapper checksums.
+
+### Known limitations
+
+- Testing prerelease, not stable promotion. Physical-device decoding, live pCloud account flows and full native environment qualification remain external gates.
+- WebM WebVTT subtitle extraction is not supported by the pinned Media3 extractor. No video playback or universal codec support is claimed.
+- See the candidate manifest for verification scope.
+
+### Testing
+
+- Full `make ci` passed: 409 JVM/Android tests, 155 host checks, lint, debug APK assembly and desktop distribution.
+- Real mpv and extracted AppImage smoke tests passed. Signed Android release and Flatpak qualification remain tag-triggered CI gates.
+
 ## [0.3.5] - 2026-12-04
 
 ### Security
@@ -1064,10 +1099,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Live pCloud OAuth, folder UI, persisted queue/progress, and production playback flows
   are intentionally scheduled for `0.1.0`.
 
-[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.3.5...HEAD
-[0.3.5]: https://github.com/fkr-0/properpcloud/compare/v0.3.4...v0.3.5
-[0.3.4]: https://github.com/fkr-0/properpcloud/compare/v0.3.3...v0.3.4
-[0.3.3]: https://github.com/fkr-0/properpcloud/compare/v0.3.2...v0.3.3
+[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.4.0-rc.1...HEAD
+[0.4.0-rc.1]: https://github.com/fkr-0/properpcloud/compare/v0.3.2...v0.4.0-rc.1
+[0.3.5]: https://github.com/fkr-0/properpcloud/commit/d3f42dba2296e1ddbee5fa711f4f633d840c14d8
+[0.3.4]: https://github.com/fkr-0/properpcloud/commit/71c7c199b312b4a2b40b0f85fe1fb77b51c5c96a
+[0.3.3]: https://github.com/fkr-0/properpcloud/commit/3e5ebe4adea6d54b4f832bc726d867f81bd661b3
 [0.3.2]: https://github.com/fkr-0/properpcloud/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/fkr-0/properpcloud/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/fkr-0/properpcloud/compare/v0.2.0-rc.11...v0.3.0
