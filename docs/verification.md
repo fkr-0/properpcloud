@@ -4,9 +4,13 @@ The published version line is **0.3.2** (`v0.3.2`), dated 2026-11-21. Candidate 
 
 The annotated tag `v0.3.2` exists on `origin` and points to `51ec258b1d966dd7bb6cc562098fce218708b2dc`. It is unsigned; no GitHub Release page exists. The later local commits recorded below are post-tag follow-up fixes and have not been pushed. The tag itself has not been moved or rewritten.
 
-## Post-tag verification at current local HEAD
+## Local 0.3.5 candidate after upstream integration
 
-Current local HEAD: `5f6fd4631659a95c4f37263c1d9f8d98bf4ff2d6` (`fix: close playback review findings`). The following gates were rerun against this tree:
+The untagged local 0.3.5 candidate includes all nine upstream commits through `deaf1ab` and the local playback/server fixes. See [the candidate manifest](releases/0.3.5.yml) for the merged-tree host evidence. The merged wrapper is Gradle 9.9.1, with AGP 9.5.2, Compose Multiplatform 1.12.2 and Robolectric 4.18.1. Full runtime and packaging qualification on these pins remains outstanding.
+
+## Historical post-tag verification
+
+Verified historical commit: `5f6fd4631659a95c4f37263c1d9f8d98bf4ff2d6` (`fix: close playback review findings`). The following gates were rerun against this tree:
 
 | Gate | Result | Scope |
 |---|---|---|
@@ -18,7 +22,7 @@ Current local HEAD: `5f6fd4631659a95c4f37263c1d9f8d98bf4ff2d6` (`fix: close play
 | `tests/test_flatpak_mpv_host.py` | PASS | 5 tests, including the required `--vid=no` bridge contract |
 | `git diff --check` | PASS | No whitespace errors in the post-tag commits |
 
-The CI Gradle configuration requires the optional `ANDROID_KEYSTORE_FILE` path to exist even for debug-only verification. Local gates used an empty, disposable placeholder file inside ignored `.cache`; it was removed after each run. No signing credentials were supplied or used.
+At that historical commit, the CI Gradle configuration required the optional `ANDROID_KEYSTORE_FILE` path to exist even for debug-only verification. Local gates used an empty, disposable placeholder file inside ignored `.cache`; it was removed after each run. No signing credentials were supplied or used.
 
 ## Post-tag security follow-ups now closed
 
@@ -28,9 +32,9 @@ Commit `f97437d` hardens all three server findings recorded in the original cand
 - **Offline mount:** stream tickets are rejected while the configured mount is offline, with a second mount-state check after secure file acquisition and before the response body is sent.
 - **Health probe amplification:** `/health` returns cached state immediately and schedules at most one background pCloud probe per 30-second TTL.
 
-These fixes are post-tag `Unreleased` changes; they are not part of the already-existing `v0.3.2` tag.
+These fixes are included in the local 0.3.3 and subsequent candidates; they are not part of the already-existing `v0.3.2` tag.
 
-## Toolchain
+## Historical toolchain used for the post-tag verification above
 
 ```yaml
 java: Eclipse Temurin 21

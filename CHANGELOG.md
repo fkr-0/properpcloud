@@ -24,9 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Source-neutral media manifest evidence and synthetic Media3 container extraction regression fixtures; these do not imply universal decoder support. The pinned extractor does not expose the WebVTT track in the synthetic WebM fixture.
 
+### Changed
+
+- Integrate upstream Gradle 9.9.1, AGP 9.5.2, Compose Multiplatform 1.12.2 and Robolectric 4.18.1 pins, verified wrapper checksums and bounded CI download retries.
+
 ### Testing
 
-- 146 host checks, 210 provider/core/server/desktop JVM tests and 46 targeted Android tests passed; release metadata validated. Full release qualification remains outstanding.
+- Before the upstream merge, 146 host checks, 210 provider/core/server/desktop JVM tests and 46 targeted Android tests passed; release metadata validated.
+- After the merge, 154 host checks, release metadata and wrapper integrity validation passed. Runtime and packaging qualification with the new toolchain remains outstanding.
 
 ## [0.3.4] - 2026-12-04
 
