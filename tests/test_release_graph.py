@@ -63,6 +63,18 @@ class ReleaseGraphTest(unittest.TestCase):
         )
         return dist, version, commit
 
+    def test_release_workflow_pins_downstream_jobs_to_resolved_tag_commit(self) -> None:
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        android, downstream = workflow.split("  appimage:\n", 1)
+        self.assertIn("release_commit: ${{ steps.release_target.outputs.commit }}", android)
+        self.assertIn("ref: ${{ env.RELEASE_TAG }}", android)
+        self.assertIn('>> "$GITHUB_OUTPUT"', android)
+        self.assertEqual(3, downstream.count("ref: ${{ needs.android.outputs.release_commit }}"))
+        self.assertNotIn('ref: ${{ env.RELEASE_TAG }}', downstream)
+        self.assertIn('--commit "$(git rev-parse HEAD)"', downstream)
+        self.assertNotIn('--commit "$GITHUB_SHA"', downstream)
+        self.assertIn('refs/tags/${RELEASE_TAG}^{commit}', downstream)
+
     def test_accepts_complete_exact_graph(self) -> None:
         with tempfile.TemporaryDirectory(prefix="properpcloud-release-graph-") as raw:
             dist, version, commit = self.make_dist(Path(raw))

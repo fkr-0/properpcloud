@@ -13,6 +13,8 @@ build:
     changelog: CHANGELOG.md
     Android_version_code: major * 1000000 + minor * 1000 + patch
     immutable_release_rule: Never move a published tag; release a new patch version.
+    release_workflow_identity: Resolve the requested tag once, pin every downstream artifact checkout to that commit, verify the tag still points to it before publication, and validate artifact evidence against checked-out HEAD.
+    public_download_identity: Public Pages builds use published stable GitHub release tags intersected with changelog entries, not untagged candidate headings.
   toolchain:
     java:
       distribution: Eclipse Temurin
