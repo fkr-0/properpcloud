@@ -39,7 +39,7 @@ val requireReleaseSigning = providers.gradleProperty("requireReleaseSigning").or
 if (requireReleaseSigning && !releaseSigningConfigured) {
     throw GradleException("Release signing is required but missing: ${missingSigningInputs.sorted().joinToString()}")
 }
-if (releaseSigningConfigured && !rootProject.file(releaseSigningInputs.getValue("storeFile")!!).isFile) {
+if (requireReleaseSigning && releaseSigningConfigured && !rootProject.file(releaseSigningInputs.getValue("storeFile")!!).isFile) {
     throw GradleException("Release keystore not found: ${releaseSigningInputs.getValue("storeFile")}")
 }
 if (!releaseSigningConfigured && missingSigningInputs.size < releaseSigningInputs.size) {

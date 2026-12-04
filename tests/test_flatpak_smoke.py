@@ -34,6 +34,10 @@ class FlatpakSmokeTest(unittest.TestCase):
                     if [[ " $* " == *" --command=sh "* ]]; then
                       exit 0
                     fi
+                    if [[ " $* " == *" --smoke "* ]]; then
+                      echo 'properpcloud desktop smoke: OK (mpv IPC, SQLite reopen, queue/progress/history/filter restore)'
+                      exit 0
+                    fi
                     exit 2
                     """
                 ),

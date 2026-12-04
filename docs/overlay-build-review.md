@@ -123,8 +123,8 @@ Dockerfile
 └── build-tools 37.0.0
 
 committed source
-├── Gradle Wrapper 9.6.1
-├── AGP 9.3.0 with built-in Kotlin
+├── Gradle Wrapper 9.8.0
+├── AGP 9.5.1 with built-in Kotlin
 ├── version catalog
 └── Android modules
 

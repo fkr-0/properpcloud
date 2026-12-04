@@ -3,6 +3,7 @@ set -euo pipefail
 
 app_id="${1:-dev.fkr.properpcloud.app}"
 log=$(mktemp)
+playback_log=$(mktemp)
 identity=$(mktemp)
 playback_status=$(mktemp)
 probe_dir="${XDG_RUNTIME_DIR:-/tmp}/properpcloud"
@@ -25,7 +26,8 @@ cleanup() {
     wait "$app_pid" 2>/dev/null || true
   fi
   cat "$log"
-  rm -f "$log" "$identity" "$playback_status" "$probe"
+  cat "$playback_log"
+  rm -f "$log" "$playback_log" "$identity" "$playback_status" "$probe"
 }
 trap cleanup EXIT
 
@@ -96,4 +98,25 @@ PROBE
 chmod 0755 "$probe"
 flatpak run --user "${flatpak_profile[@]}" --command=sh "$app_id" "$probe"
 
-echo "properpcloud Flatpak smoke: OK (runtime, MPRIS, host mpv IPC)"
+# Exercise the packaged Kotlin application, not just the sandbox shell's mpv command.
+# Its --smoke path generates WAV media, starts ProcessBuilder("mpv"),
+# checks playback, and reopens SQLite to verify queue/progress restoration.
+flatpak run --user "${flatpak_profile[@]}" --command=sh "$app_id" \
+  -c 'test -x /app/bin/mpv && test "$(command -v mpv)" = /app/bin/mpv'
+
+kill "$app_pid" 2>/dev/null || true
+wait "$app_pid" 2>/dev/null || true
+app_pid=
+
+if ! flatpak run --user "${flatpak_profile[@]}" "$app_id" --smoke >"$playback_log" 2>&1; then
+  echo "Flatpak packaged application playback smoke failed:" >&2
+  cat "$playback_log" >&2
+  exit 1
+fi
+if ! grep -q 'properpcloud desktop smoke: OK .*mpv IPC.*SQLite reopen.*queue/progress/history/filter restore' "$playback_log"; then
+  echo "Flatpak packaged application playback smoke did not report playback/restore success" >&2
+  cat "$playback_log" >&2
+  exit 1
+fi
+
+echo "properpcloud Flatpak smoke: OK (runtime, MPRIS, host mpv IPC, packaged application playback/restore)"

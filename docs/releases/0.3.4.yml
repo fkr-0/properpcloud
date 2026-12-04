@@ -1,0 +1,10 @@
+version: 0.3.4
+tag: v0.3.4
+status: candidate
+base_release: v0.3.3
+date: 2026-12-04
+objective: Harden build configuration and packaged Linux playback verification.
+verification:
+  - Full integrated candidate verification pending.
+known_limits:
+  - Local candidate only; not tagged or published.
