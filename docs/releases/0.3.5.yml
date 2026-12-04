@@ -11,12 +11,26 @@ verification:
   - The initial combined run hit the workspace idle timeout; separate focused runs produced the final evidence.
 known_limits:
   - Local candidate only; not tagged or published.
-  - Live pCloud account, complete Android suite, packaged release and physical decoder qualification outstanding.
+  - Live pCloud account, packaged release and physical decoder qualification outstanding.
   - Media3 1.10.1 does not expose the synthetic WebM WebVTT subtitle track; fixture and regression document the boundary.
-  - Full Gradle/JVM/Android and packaging qualification on the merged dependency versions remains outstanding; the runtime test counts above predate the merge.
+  - Complete portable-module matrix, lint, packaging and actual remote release workflow qualification on the merged dependency versions remain outstanding.
 integration:
   upstream_main: deaf1abb75c24b07eb41d35d0b7d5e91fe979c12
   merge_commit: 303fcb9996258b46bd70edb29fa3ea17cc56206c
   verification:
     - 154 host checks passed, including upstream retry and Robolectric runtime-fetch regressions.
     - Release metadata, 14 specification documents, 21 requirements, 22 use cases and Gradle wrapper JAR checksum verified.
+post_merge_bug_sweep:
+  base: 03544ad79065af18c8e47564a071fb45717b5d52
+  fixes:
+    - Strict loopback HTTP framing and no-store capability responses.
+    - Paused mpv preparation and owned failed-load cleanup, exercised via a synthetic Unix IPC peer.
+    - Single resolved release commit across build and publish jobs; evidence validated against checkout.
+    - Published stable tag filtering in public Pages builds.
+  verification:
+    - 155 host checks passed, release metadata and Gradle wrapper checksum validated.
+    - Gradle 9.9.1, AGP 9.5.2, Compose 1.12.2 and Robolectric 4.18.1 used for local verification.
+    - 215 focused JVM tests passed (provider 60, core 71, server 23, desktop 61).
+    - Full Android testDebugUnitTest passed (111 tests).
+    - Four website tests and 59-page static build passed with live published stable release tags; v0.3.2 selected over unpublished v0.3.5.
+    - No live pCloud, physical device, signed release or actual remote workflow run claimed.

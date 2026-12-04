@@ -2,11 +2,11 @@
 
 The published version line is **0.3.2** (`v0.3.2`), dated 2026-11-21. Candidate metadata is recorded in [docs/releases/0.3.2.yml](releases/0.3.2.yml).
 
-The annotated tag `v0.3.2` exists on `origin` and points to `51ec258b1d966dd7bb6cc562098fce218708b2dc`. It is unsigned; no GitHub Release page exists. The later local commits recorded below are post-tag follow-up fixes and have not been pushed. The tag itself has not been moved or rewritten.
+The annotated tag `v0.3.2` exists on `origin` and points to `51ec258b1d966dd7bb6cc562098fce218708b2dc`. It is unsigned; [the published GitHub Release](https://github.com/fkr-0/properpcloud/releases/tag/v0.3.2) was created on 2026-11-21 at 21:41 UTC. The later local commits recorded below are post-tag follow-up fixes and have not been pushed. The tag itself has not been moved or rewritten.
 
 ## Local 0.3.5 candidate after upstream integration
 
-The untagged local 0.3.5 candidate includes all nine upstream commits through `deaf1ab` and the local playback/server fixes. See [the candidate manifest](releases/0.3.5.yml) for the merged-tree host evidence. The merged wrapper is Gradle 9.9.1, with AGP 9.5.2, Compose Multiplatform 1.12.2 and Robolectric 4.18.1. Full runtime and packaging qualification on these pins remains outstanding.
+The untagged local 0.3.5 candidate includes all nine upstream commits through `deaf1ab` and the local playback/server fixes. See [the candidate manifest](releases/0.3.5.yml) for the merged-tree host evidence. The merged wrapper is Gradle 9.9.1, with AGP 9.5.2, Compose Multiplatform 1.12.2 and Robolectric 4.18.1. The post-merge bug sweep passed 155 host checks, 215 focused JVM tests, all 111 Android unit/Robolectric tests, and the 59-page documentation build using actual published stable GitHub release tags. Complete portable-module coverage, lint, packaged release and live provider/device qualification remain outstanding.
 
 ## Historical post-tag verification
 

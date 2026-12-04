@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Treat expired pCloud playback capabilities and CDN 404/410 responses as recoverable access failures, retaining the current queue item after retry exhaustion.
 - Harden playback queue handoff, source identity checks and mpv route ownership.
 - Validate legacy pCloud authentication and stream resolution failures without leaking credentials.
+- Reject inconsistent HTTP response lengths, preserve incomplete-read failures, suppress bodyless response payloads and forbid caching of loopback playback capabilities.
+- Pause mpv before replacing media; stop failed owned preparations and avoid publishing stale playback state.
+- Pin release jobs to the resolved tag commit and verify artifact evidence against that checkout, including manual dispatches.
+- Keep public download links on actually published stable releases instead of unpublished changelog candidates.
 
 ### Added
 
@@ -31,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Testing
 
 - Before the upstream merge, 146 host checks, 210 provider/core/server/desktop JVM tests and 46 targeted Android tests passed; release metadata validated.
-- After the merge, 154 host checks, release metadata and wrapper integrity validation passed. Runtime and packaging qualification with the new toolchain remains outstanding.
+- After the merge and bug sweep, 155 host checks, 215 focused JVM tests, all 111 Android unit/Robolectric tests, four website tests, release metadata and wrapper integrity validation passed. The 59-page website build verified published v0.3.2 download links. Full packaging and release workflow qualification remains outstanding.
 
 ## [0.3.4] - 2026-12-04
 
