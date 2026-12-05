@@ -3,6 +3,7 @@ package dev.fkr.properpcloud.app
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.Window
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -22,6 +23,18 @@ import dev.fkr.properpcloud.app.ui.AndroidBackNavigation
 import dev.fkr.properpcloud.app.ui.MainViewModel
 import dev.fkr.properpcloud.app.ui.ProperpcloudApp
 import dev.fkr.properpcloud.source.pcloud.PCloudSession
+
+internal class BackInteractionWindowCallback(
+    private val delegate: Window.Callback,
+    private val navigation: AndroidBackNavigation,
+) : Window.Callback by delegate {
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode != KeyEvent.KEYCODE_BACK) {
+            navigation.interacted()
+        }
+        return delegate.dispatchKeyEvent(event)
+    }
+}
 
 class MainActivity : ComponentActivity() {
     private val backNavigation = AndroidBackNavigation()
@@ -157,13 +170,9 @@ class MainActivity : ComponentActivity() {
                 onExitWarning = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
             )
         }
-    }
-
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode != KeyEvent.KEYCODE_BACK) {
-            backNavigation.interacted()
-        }
-        return super.dispatchKeyEvent(event)
+        // Observe keyboard interaction through the public platform callback,
+        // preserving ComponentActivity's dispatch and all other window events.
+        window.callback = BackInteractionWindowCallback(requireNotNull(window.callback), backNavigation)
     }
 
     override fun onPause() {

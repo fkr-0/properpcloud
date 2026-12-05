@@ -11,6 +11,7 @@ exec docker run --rm \
   --env HOME=/tmp/properpcloud-home \
   --env GRADLE_USER_HOME=/gradle-cache \
   --env PCLOUD_CLIENT_ID="${PCLOUD_CLIENT_ID:-}" \
+  --env PROPERPCLOUD_MAVEN_MIRROR="${PROPERPCLOUD_MAVEN_MIRROR:-}" \
   --env ORG_GRADLE_PROJECT_requireReleaseSigning="${ORG_GRADLE_PROJECT_requireReleaseSigning:-}" \
   --env ANDROID_KEYSTORE_FILE="${ANDROID_KEYSTORE_FILE:-}" \
   --env ANDROID_KEYSTORE_PASSWORD="${ANDROID_KEYSTORE_PASSWORD:-}" \

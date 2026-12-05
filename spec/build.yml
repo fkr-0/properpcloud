@@ -118,7 +118,7 @@ build:
       condition: all tasks used by CI are configuration-cache compatible
       action: change configuration-cache problems from warn to fail
     dependency_controls:
-      repositories: Filter Google Maven to Android-related groups; resolve Kotlin and other JVM plugins through Maven Central or Gradle Plugin Portal. Keep non-exclusive AndroidX fallback for desktop variants.
+      repositories: Filter Google Maven to Android-related groups. CI opts into the fixed Google-hosted Maven Central mirror before canonical Central in both plugin and dependency resolution, with the same selection forwarded to every Docker invocation. Local builds default to canonical Central. Preserve Gradle Plugin Portal and non-exclusive AndroidX fallback; repository ordering does not guarantee failover on HTTP 429.
       preflight: Run Gradle help without configuration cache before CI; on a known catalog plugin resolution failure or explicit transient HTTP response, refresh metadata exactly once with info diagnostics. Other failures remain fatal. Never retry test failures through this preflight.
       required_future_steps:
         - Generate dependency verification metadata with SHA-256.

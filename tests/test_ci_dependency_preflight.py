@@ -120,6 +120,19 @@ class DependencyCacheContractTest(unittest.TestCase):
         self.assertLess(linux.index("run: make ci-dependency-preflight"),
                         linux.index("run: make linux-ci"))
 
+    def test_ci_maven_mirror_is_forwarded_to_both_gradle_resolution_scopes(self):
+        settings = (ROOT / "settings.gradle.kts").read_text()
+        scopes = settings.split("repositoriesMode.set", 1)
+        for scope in scopes:
+            self.assertIn('providers.environmentVariable("PROPERPCLOUD_MAVEN_MIRROR").orNull == "google"', scope)
+            self.assertLess(scope.index("https://maven-central.storage-download.googleapis.com/maven2"),
+                            scope.index("mavenCentral()"))
+        launcher = (ROOT / "scripts/docker-run.sh").read_text()
+        self.assertIn('--env PROPERPCLOUD_MAVEN_MIRROR=', launcher)
+        for name in ("android", "linux", "release"):
+            workflow = (ROOT / ".github/workflows" / f"{name}.yml").read_text()
+            self.assertIn("env:\n  PROPERPCLOUD_MAVEN_MIRROR: google\n", workflow.split("jobs:", 1)[0])
+
     def test_google_is_nonexclusive_and_filtered_in_both_resolution_scopes(self):
         settings = (ROOT / "settings.gradle.kts").read_text()
         self.assertEqual(2, settings.count("google {"))

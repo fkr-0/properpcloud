@@ -1,0 +1,15 @@
+version: 0.4.1-rc.5
+tag: v0.4.1-rc.5
+status: candidate
+date: 2026-12-05
+base_release: v0.4.1-rc.4
+objective: Correct Android RestrictedApi lint and Maven Central throttling failures in RC.4.
+verification:
+  - RC.4 Android run 47470102788 and release run 47470102684 failed on distinct lint and dependency resolution issues.
+  - Host local-check passed 169 tests on the repair changes before version bump.
+  - Exact-tag CI verification is required before claiming release success.
+known_limits:
+  - Physical Android and live provider authentication remain unverified.
+publication:
+  intended_tag: v0.4.1-rc.5
+  policy: annotated immutable tag, prerelease, never latest stable

@@ -9,7 +9,16 @@ import dev.fkr.properpcloud.core.model.NodeId
 import dev.fkr.properpcloud.core.model.SourceId
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import android.view.KeyEvent
+import android.view.Window
+import dev.fkr.properpcloud.app.BackInteractionWindowCallback
+import java.lang.reflect.Proxy
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = android.app.Application::class)
 class AndroidBackNavigationTest {
     private val source = SourceId("server")
     private val root = AudioFolder(source, NodeId("root"), null, "Root")
@@ -45,6 +54,31 @@ class AndroidBackNavigationTest {
         val incomplete = base.copy(currentFolder = child, breadcrumbs = listOf(child))
         assertEquals(BackAction.Stay, nav.back(incomplete, 0))
         assertEquals(BackAction.Stay, nav.back(incomplete, 1))
+    }
+
+    @Test fun windowCallbackForwardsKeysAndOnlyNonBackDownDisarmsExit() {
+        val nav = AndroidBackNavigation()
+        val delivered = mutableListOf<KeyEvent>()
+        val delegate = Proxy.newProxyInstance(
+            Window.Callback::class.java.classLoader,
+            arrayOf(Window.Callback::class.java),
+        ) { _, method, args ->
+            check(method.name == "dispatchKeyEvent")
+            val event = args[0] as KeyEvent
+            delivered += event
+            event.keyCode != KeyEvent.KEYCODE_BACK
+        } as Window.Callback
+        val callback = BackInteractionWindowCallback(delegate, nav)
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)
+        val up = KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)
+        val back = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)
+        assertEquals(BackAction.WarnExit, nav.back(base, 0))
+        assertEquals(true, callback.dispatchKeyEvent(down))
+        assertEquals(BackAction.WarnExit, nav.back(base, 1))
+        assertEquals(true, callback.dispatchKeyEvent(up))
+        assertEquals(false, callback.dispatchKeyEvent(back))
+        assertEquals(BackAction.Exit, nav.back(base, 2))
+        assertEquals(listOf(down, up, back), delivered)
     }
 
     @Test fun nonBackPointerDisarmsButBackPointerDoesNot() {

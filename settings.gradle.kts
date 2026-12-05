@@ -12,6 +12,12 @@ pluginManagement {
                 includeGroup("com.google.prefab")
             }
         }
+        if (providers.environmentVariable("PROPERPCLOUD_MAVEN_MIRROR").orNull == "google") {
+            maven {
+                name = "MavenCentralGoogleMirror"
+                url = uri("https://maven-central.storage-download.googleapis.com/maven2")
+            }
+        }
         mavenCentral()
         gradlePluginPortal()
     }
@@ -32,6 +38,12 @@ dependencyResolutionManagement {
                 includeGroupByRegex("com\\.google\\.android(\\..*)?")
                 includeGroupByRegex("com\\.google\\.testing\\.platform(\\..*)?")
                 includeGroup("com.google.prefab")
+            }
+        }
+        if (providers.environmentVariable("PROPERPCLOUD_MAVEN_MIRROR").orNull == "google") {
+            maven {
+                name = "MavenCentralGoogleMirror"
+                url = uri("https://maven-central.storage-download.googleapis.com/maven2")
             }
         }
         mavenCentral()

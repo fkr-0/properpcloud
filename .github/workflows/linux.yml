@@ -14,6 +14,9 @@ concurrency:
   group: linux-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PROPERPCLOUD_MAVEN_MIRROR: google
+
 jobs:
   verify:
     runs-on: ubuntu-24.04
