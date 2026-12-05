@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Rebuild the Now Playing workspace around a directly visible, fully scrollable queue; provide responsive Android and Linux queue components with current/up-next context, accessible ordering, and confirmed clearing through the existing controller.
+- Rebuild the Now Playing workspace around a directly visible, fully scrollable queue; provide responsive Android and Linux queue components with current/up-next context and accessible ordering. Primary host composition remains an integration gate.
+- Share recursive folder planning for Play and Enqueue across both controllers; preserve active queue selection and progress on append and reject empty, incomplete, cancelled or stale scans.
 
 ### Fixed
 
