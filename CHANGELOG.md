@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2-rc.2] - 2026-12-05
+
+### Fixed
+
+- Make the Android audiobook player regression test explicitly select audiobook mode, independently of the neutral default library tab introduced in RC1. All original UI assertions are retained.
+
 ## [0.4.2-rc.1] - 2026-12-05
 
 ### Added
@@ -1151,7 +1157,8 @@ First testing release for the 0.4 minor line, consolidating the unpublished 0.3.
 - Live pCloud OAuth, folder UI, persisted queue/progress, and production playback flows
   are intentionally scheduled for `0.1.0`.
 
-[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.4.2-rc.1...HEAD
+[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.4.2-rc.2...HEAD
+[0.4.2-rc.2]: https://github.com/fkr-0/properpcloud/compare/v0.4.2-rc.1...v0.4.2-rc.2
 [0.4.2-rc.1]: https://github.com/fkr-0/properpcloud/compare/v0.4.1-rc.5...v0.4.2-rc.1
 [0.4.1-rc.5]: https://github.com/fkr-0/properpcloud/compare/v0.4.1-rc.4...v0.4.1-rc.5
 [0.4.1-rc.4]: https://github.com/fkr-0/properpcloud/compare/v0.4.1-rc.3...v0.4.1-rc.4

@@ -24,6 +24,7 @@ import dev.fkr.properpcloud.core.model.AudiobookBookId
 import dev.fkr.properpcloud.core.model.AudioTabReducer
 import dev.fkr.properpcloud.core.model.NodeId
 import dev.fkr.properpcloud.core.model.PlaybackQueue
+import dev.fkr.properpcloud.core.model.PlaybackContentMode
 import dev.fkr.properpcloud.core.model.PlayerConnectivity
 import dev.fkr.properpcloud.core.model.PlayerPlaybackState
 import dev.fkr.properpcloud.core.model.PlayerTargetId
@@ -652,6 +653,7 @@ class ProperpcloudAppTest {
         val current = requireNotNull(base.queue.current?.track)
         val tabs = AudioTabReducer.updateActive(base.audioTabs) { tab ->
             tab.copy(
+                definition = tab.definition.copy(contentMode = PlaybackContentMode.AUDIOBOOK),
                 playbackSpeed = 1.5f,
                 activeAudiobookBookId = AudiobookBookId(current.sourceId, current.parentId),
                 stopAtChapterEnd = true,

@@ -1,0 +1,17 @@
+version: 0.4.2-rc.2
+tag: v0.4.2-rc.2
+status: candidate
+date: 2026-12-05
+base_release: v0.4.2-rc.1
+objective: Repair the Android audiobook UI test fixture without changing production behavior.
+verification:
+  - RC1 Linux workflow 47506803225 passed; Android and release workflows failed on the same audiobook UI test.
+  - Focused Docker-backed Robolectric regression passed with all original assertions.
+  - Full Docker-backed Android unit suite passed 126 tests with zero failures, errors or skips.
+  - Exact-tag CI verification remains required before claiming publication.
+known_limits:
+  - Live provider and packaged browser sign-in remain unverified and require registered loopback redirect.
+  - Previously published tags are immutable.
+publication:
+  intended_tag: v0.4.2-rc.2
+  policy: annotated immutable tag, prerelease, never latest stable

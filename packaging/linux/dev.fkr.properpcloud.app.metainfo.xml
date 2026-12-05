@@ -16,6 +16,7 @@
   <url type="homepage">https://properpcloud.fkr.dev/</url>
   <url type="bugtracker">https://github.com/fkr-0/properpcloud/issues</url>
   <releases>
+    <release version="0.4.2-rc.2" date="2026-12-05" type="development"/>
     <release version="0.4.2-rc.1" date="2026-12-05" type="development"/>
     <release version="0.4.1-rc.5" date="2026-12-05" type="development"/>
     <release version="0.4.1-rc.4" date="2026-12-05" type="development"/>
