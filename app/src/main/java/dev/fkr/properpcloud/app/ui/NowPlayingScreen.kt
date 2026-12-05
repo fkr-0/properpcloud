@@ -3,10 +3,10 @@ package dev.fkr.properpcloud.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Folder
@@ -65,7 +64,42 @@ import dev.fkr.properpcloud.core.model.PlaybackContentMode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NowPlayingScreen(state: AppUiState, actions: AppActions) {
+fun NowPlayingScreen(
+    state: AppUiState,
+    actions: AppActions,
+    onBack: () -> Unit = { actions.selectDestination(state.playerReturnDestination) },
+) {
+    Column(Modifier.fillMaxSize()) {
+        CenterAlignedTopAppBar(
+            title = { Text("Now playing") },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to ${state.playerReturnDestination.name.lowercase()}",
+                    )
+                }
+            },
+        )
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            if (maxWidth >= 760.dp) {
+                Row(Modifier.fillMaxSize()) {
+                    PlayerDetails(state, actions, Modifier.weight(1f))
+                    PrimaryQueuePane(state, actions, Modifier.weight(1f))
+                }
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    PlayerDetails(state, actions, Modifier.weight(1f))
+                    HorizontalDivider()
+                    PrimaryQueuePane(state, actions, Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerDetails(state: AppUiState, actions: AppActions, modifier: Modifier) {
     val current = state.queue.current?.track
     val tab = state.audioTabs.active
     val audiobookMode = tab.definition.contentMode == PlaybackContentMode.AUDIOBOOK
@@ -78,204 +112,152 @@ fun NowPlayingScreen(state: AppUiState, actions: AppActions) {
     var audiobookForwardSkipMillis by rememberSaveable {
         mutableStateOf(tab.audiobookSkipForwardMillis)
     }
-    Column(Modifier.fillMaxSize()) {
-        CenterAlignedTopAppBar(
-            title = { Text("Now playing") },
-            navigationIcon = {
-                IconButton(onClick = { actions.selectDestination(state.playerReturnDestination) }) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back to ${state.playerReturnDestination.name.lowercase()}",
-                    )
-                }
-            },
-            actions = {
-                IconButton(onClick = { actions.selectDestination(AppDestination.QUEUE) }) {
-                    Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Open queue")
-                }
-            },
-        )
-        if (current == null) {
-            Column(
-                Modifier.fillMaxSize().padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                BadgerCloudMark(size = 96.dp)
-                Spacer(Modifier.height(20.dp))
-                Text("Nothing is playing", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    "Choose a track or play a folder from the library.",
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(20.dp))
-                Button(onClick = { actions.selectDestination(AppDestination.LIBRARY) }) {
-                    Text("Browse library")
-                }
-            }
-            return
-        }
-
+    if (current == null) {
         Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 12.dp),
+            modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            BadgerCloudMark(size = 96.dp)
+            Spacer(Modifier.height(20.dp))
+            Text("Nothing is playing", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "Choose a track or play a folder from the library.",
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(20.dp))
+            Button(onClick = { actions.selectDestination(AppDestination.LIBRARY) }) {
+                Text("Browse library")
+            }
+        }
+        return
+    }
+
+    Column(
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
                 tonalElevation = 8.dp,
-                shadowElevation = 8.dp,
-                shape = MaterialTheme.shapes.extraLarge,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(MaterialTheme.shapes.extraLarge)
-                    .testTag("player-artwork"),
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier.size(72.dp).clip(MaterialTheme.shapes.large).testTag("player-artwork"),
             ) {
                 Box(
                     Modifier.background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center,
-                ) {
-                    BadgerCloudMark(size = 150.dp)
-                }
+                ) { BadgerCloudMark(size = 52.dp) }
             }
-            Spacer(Modifier.height(24.dp))
-            Text(
-                state.playback.title.ifBlank { current.taggedTitle ?: current.filenameStem },
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                state.playback.subtitle.ifBlank { current.name },
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(20.dp))
-            SeekTimeline(state, actions)
-            Spacer(Modifier.height(12.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = actions.skipPrevious, modifier = Modifier.size(52.dp)) {
-                    Icon(
-                        Icons.Default.SkipPrevious,
-                        contentDescription = if (audiobookMode) "Previous chapter or restart chapter" else "Previous",
-                    )
-                }
-                val backSkip = if (audiobookMode) audiobookBackSkipMillis else 30_000L
-                IconButton(onClick = { actions.seekBy(-backSkip) }, modifier = Modifier.size(52.dp)) {
-                    Icon(
-                        Icons.Default.FastRewind,
-                        contentDescription = "Rewind ${backSkip / 1_000} seconds",
-                    )
-                }
-                FilledIconButton(onClick = actions.playPause, modifier = Modifier.size(72.dp)) {
-                    Icon(
-                        if (state.playback.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (state.playback.isPlaying) "Pause" else "Play",
-                        modifier = Modifier.size(38.dp),
-                    )
-                }
-                val forwardSkip = if (audiobookMode) audiobookForwardSkipMillis else 30_000L
-                IconButton(onClick = { actions.seekBy(forwardSkip) }, modifier = Modifier.size(52.dp)) {
-                    Icon(
-                        Icons.Default.FastForward,
-                        contentDescription = "Forward ${forwardSkip / 1_000} seconds",
-                    )
-                }
-                IconButton(onClick = actions.skipNext, modifier = Modifier.size(52.dp)) {
-                    Icon(
-                        Icons.Default.SkipNext,
-                        contentDescription = if (audiobookMode) "Next chapter" else "Next",
-                    )
-                }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    state.playback.title.ifBlank { current.taggedTitle ?: current.filenameStem },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    state.playback.subtitle.ifBlank { current.name },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Spacer(Modifier.height(24.dp))
-            PlaybackContextCard(state)
-            Spacer(Modifier.height(12.dp))
-            PlaybackOptionsCard(
-                state = state,
-                actions = actions,
-                audiobookBackSkipMillis = audiobookBackSkipMillis,
-                audiobookForwardSkipMillis = audiobookForwardSkipMillis,
-                onAudiobookBackSkipChanged = { audiobookBackSkipMillis = it },
-                onAudiobookForwardSkipChanged = { audiobookForwardSkipMillis = it },
-            )
-            Spacer(Modifier.height(12.dp))
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Queue", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "${state.queue.currentIndex + 1} of ${state.queue.entries.size}",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        OutlinedButton(onClick = { actions.selectDestination(AppDestination.QUEUE) }) {
-                            Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Open")
-                        }
-                    }
-                    state.queue.entries.getOrNull(state.queue.currentIndex + 1)?.track?.let { next ->
-                        HorizontalDivider(Modifier.padding(vertical = 12.dp))
-                        Text("Up next", style = MaterialTheme.typography.labelLarge)
-                        Text(
-                            next.taggedTitle ?: next.filenameStem,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedButton(
-                    onClick = { actions.openContainingFolder(current) },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Default.Folder, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Folder")
-                }
-                OutlinedButton(
-                    onClick = { actions.inspect(current) },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Default.Info, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Metadata")
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = { actions.openMetadataEditor(current) },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Default.EditNote, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Edit embedded tags")
-            }
-            Spacer(Modifier.height(32.dp))
         }
+        Spacer(Modifier.height(8.dp))
+        SeekTimeline(state, actions)
+        Spacer(Modifier.height(4.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = actions.skipPrevious, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    Icons.Default.SkipPrevious,
+                    contentDescription = if (audiobookMode) "Previous chapter or restart chapter" else "Previous",
+                )
+            }
+            val backSkip = if (audiobookMode) audiobookBackSkipMillis else 30_000L
+            IconButton(onClick = { actions.seekBy(-backSkip) }, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    Icons.Default.FastRewind,
+                    contentDescription = "Rewind ${backSkip / 1_000} seconds",
+                )
+            }
+            FilledIconButton(onClick = actions.playPause, modifier = Modifier.size(56.dp)) {
+                Icon(
+                    if (state.playback.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (state.playback.isPlaying) "Pause" else "Play",
+                    modifier = Modifier.size(38.dp),
+                )
+            }
+            val forwardSkip = if (audiobookMode) audiobookForwardSkipMillis else 30_000L
+            IconButton(onClick = { actions.seekBy(forwardSkip) }, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    Icons.Default.FastForward,
+                    contentDescription = "Forward ${forwardSkip / 1_000} seconds",
+                )
+            }
+            IconButton(onClick = actions.skipNext, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    Icons.Default.SkipNext,
+                    contentDescription = if (audiobookMode) "Next chapter" else "Next",
+                )
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+        PlaybackContextCard(state)
+        Spacer(Modifier.height(12.dp))
+        PlaybackOptionsCard(
+            state = state,
+            actions = actions,
+            audiobookBackSkipMillis = audiobookBackSkipMillis,
+            audiobookForwardSkipMillis = audiobookForwardSkipMillis,
+            onAudiobookBackSkipChanged = { audiobookBackSkipMillis = it },
+            onAudiobookForwardSkipChanged = { audiobookForwardSkipMillis = it },
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OutlinedButton(
+                onClick = { actions.openContainingFolder(current) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Default.Folder, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Folder")
+            }
+            OutlinedButton(
+                onClick = { actions.inspect(current) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Default.Info, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Metadata")
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = { actions.openMetadataEditor(current) },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Default.EditNote, contentDescription = null)
+            Spacer(Modifier.width(6.dp))
+            Text("Edit embedded tags")
+        }
+        Spacer(Modifier.height(32.dp))
     }
 }
 
@@ -376,20 +358,7 @@ private fun PlaybackOptionsCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (!audiobookMode) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = tab.shuffle,
-                            onClick = actions.toggleShuffle,
-                            label = { Text("Shuffle") },
-                        )
-                        FilterChip(
-                            selected = tab.repeatMode != dev.fkr.properpcloud.core.model.PlayerRepeatMode.OFF,
-                            onClick = actions.cycleRepeatMode,
-                            label = { Text("Repeat ${tab.repeatMode.name.lowercase()}") },
-                        )
-                    }
-                } else {
+                if (audiobookMode) {
                     Text(
                         "Audiobook",
                         style = MaterialTheme.typography.labelLarge,
