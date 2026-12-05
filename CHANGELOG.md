@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1-rc.3] - 2026-12-05
+
+- Add a checksum-verified Google Maven Central mirror fallback for the pinned Robolectric runtime when the two Central endpoints fail. Preserve all rc.2 authentication fixes.
+
 ## [0.4.1-rc.2] - 2026-12-05
 
 - Restore the original Android application ID and OAuth callback without reverting the Kotlin namespace or Linux packaging. Existing installations under the renamed ID remain separate.

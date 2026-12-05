@@ -1,0 +1,14 @@
+version: 0.4.1-rc.3
+tag: v0.4.1-rc.3
+status: candidate
+date: 2026-12-05
+base_release: v0.4.1-rc.2
+objective: Repair CI runtime download using an additional checksum-pinned mirror.
+verification:
+  - Google Maven Central mirror responds HTTP 200; published SHA-256 matches existing pin.
+  - Offline fallback and fail-closed regression tests.
+known_limits:
+  - Actual tag-driven CI and live pCloud login remain unverified.
+publication:
+  intended_tag: v0.4.1-rc.3
+  policy: annotated immutable tag, prerelease, never latest stable

@@ -6,9 +6,9 @@ expected_sha256="${ROBOLECTRIC_ANDROID_ALL_SHA256:-1dbb8f78966631f0483b7e625f279
 artifact="android-all-instrumented-${version}.jar"
 destination="${ROBOLECTRIC_CACHE_DIR:-$PWD/.cache/robolectric}/${artifact}"
 artifact_path="org/robolectric/android-all-instrumented/${version}/${artifact}"
-# Maven Central's two public endpoints occasionally behave differently during
-# transient CDN errors. Both serve the same immutable, checksum-pinned artifact.
-central_urls=("https://repo.maven.apache.org/maven2" "https://repo1.maven.org/maven2")
+# Maven Central endpoints and Google mirror can fail independently.
+# Every download must match the same immutable pinned checksum.
+central_urls=("https://repo.maven.apache.org/maven2" "https://repo1.maven.org/maven2" "https://maven-central.storage-download.googleapis.com/maven2")
 
 mkdir -p "$(dirname "$destination")"
 

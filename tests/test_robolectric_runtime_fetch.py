@@ -22,7 +22,7 @@ FAKE_ARIA2 = textwrap.dedent(
     pathlib.Path(os.environ["FAKE_ARIA2_LOG"]).open("a").write(url + "\\n")
     primary = "repo.maven.apache.org" in url
     mode = os.environ["FAKE_ARIA2_MODE"]
-    if mode == "both-fail" or (primary and mode == "first-fail"):
+    if mode == "both-fail" or (primary and mode == "first-fail") or (mode == "central-fail" and "storage-download.googleapis.com" not in url):
         raise SystemExit(3)
     payload = b"invalid payload" if primary and mode == "first-invalid" else (
         b"fake Robolectric runtime for offline CI download tests"
@@ -88,10 +88,17 @@ class RobolectricRuntimeFetchTest(unittest.TestCase):
         self.assertEqual(2, len(urls))
         self.assertEqual(FAKE_JAR, cached)
 
+    def test_google_mirror_when_both_central_endpoints_fail(self):
+        result, urls, cached = self.run_scenario("central-fail")
+        self.assertEqual(0, result.returncode)
+        self.assertEqual(3, len(urls))
+        self.assertIn("maven-central.storage-download.googleapis.com", urls[2])
+        self.assertEqual(FAKE_JAR, cached)
+
     def test_all_endpoints_fail_closed(self):
         result, urls, cached = self.run_scenario("both-fail")
         self.assertNotEqual(0, result.returncode)
-        self.assertEqual(2, len(urls))
+        self.assertEqual(3, len(urls))
         self.assertIsNone(cached)
 
 
