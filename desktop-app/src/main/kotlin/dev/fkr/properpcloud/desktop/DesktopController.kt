@@ -14,6 +14,7 @@ import dev.fkr.properpcloud.core.model.AudioTrack
 import dev.fkr.properpcloud.core.model.FileApplyResult
 import dev.fkr.properpcloud.core.model.FolderQueueAssembler
 import dev.fkr.properpcloud.core.model.FolderQueueBuilder
+import dev.fkr.properpcloud.core.model.FolderQueuePlan
 import dev.fkr.properpcloud.core.model.LibraryFile
 import dev.fkr.properpcloud.core.model.LibrarySearch
 import dev.fkr.properpcloud.core.model.LibrarySearchRequest
@@ -175,13 +176,16 @@ class DesktopController(
     private val localBindingFactory: (File, Boolean) -> DesktopLocalFolderBinding = { file, recursive ->
         DesktopLocalFolderBinding.createSelected(file, recursive)
     },
+    demoSourceFactory: (java.nio.file.Path) -> AudioSource = ::DesktopDemoAudioSource,
+    mpvExecutable: String = "mpv",
+    mpvExtraArguments: List<String> = emptyList(),
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val gson = Gson()
     private val repository = SqliteStateRepository.openResilient(paths.data.resolve("properpcloud.db"))
     private val vault = SecretServiceVault()
-    private val mpv = MpvController(paths.runtime, scope)
-    private val demoSource = DesktopDemoAudioSource(paths.cache.resolve("demo-media"))
+    private val mpv = MpvController(paths.runtime, scope, mpvExecutable, mpvExtraArguments)
+    private val demoSource = demoSourceFactory(paths.cache.resolve("demo-media"))
     private val sources = linkedMapOf<dev.fkr.properpcloud.core.model.SourceId, AudioSource>(demoSource.id to demoSource)
     private var source: AudioSource = demoSource
     private val mutableState = MutableStateFlow(
@@ -204,6 +208,9 @@ class DesktopController(
     private var checkpointCursor = PlaybackCheckpointCursor()
     private var streamRefreshJob: Job? = null
     private var searchJob: Job? = null
+    private val folderQueueRequest = java.util.concurrent.atomic.AtomicLong()
+    private var folderQueueJob: Job? = null
+    private val queueMutationLock = Any()
     private var sleepTimerJob: Job? = null
     private var completionHandledFor: String? = null
     private var streamRefreshGeneration = 0L
@@ -231,6 +238,7 @@ class DesktopController(
         sleepMonitor = runCatching { LogindSleepMonitor(::onPrepareForSleep) }.getOrNull()
         scope.launch {
             mpv.state.collect { playback ->
+                synchronized(queueMutationLock) {
                 val current = mutableState.value
                 val tabs = AudioTabReducer.updateActive(current.audioTabs) { tab ->
                     tab.copy(
@@ -243,6 +251,7 @@ class DesktopController(
                 mutableState.value = current.copy(playback = playback, audioTabs = tabs)
                 updateMpris()
                 checkpoint(playback)
+                }
                 if (playback.unexpectedExit) schedulePlayerCrashRecovery(playback)
                 if (playback.streamFailure) refreshStreamAfterFailure(playback)
                 if (playback.eofReached && playback.idle) handlePlaybackCompletion()
@@ -957,15 +966,58 @@ class DesktopController(
         updateQueue(QueueReducer.apply(mutableState.value.queue, operation, listOf(QueueEntry(track))))
     }
 
-    fun enqueueFolder(folder: AudioFolder, recursive: Boolean, operation: QueueOperation) = scope.launch {
-        mutableState.value = mutableState.value.copy(busy = true, status = "Scanning ${folder.name}…")
-        val result = FolderQueueAssembler(sourceFor(folder)).build(folder.id, recursive)
-        updateQueue(QueueReducer.apply(mutableState.value.queue, operation, result.entries))
-        mutableState.value = mutableState.value.copy(
-            busy = false,
-            status = if (result.isPartial) "Queued ${result.entries.size} tracks with ${result.omissions.size} omissions" else "Queued ${result.entries.size} tracks",
-        )
-        if (operation == QueueOperation.REPLACE && result.entries.isNotEmpty()) playIndex(0)
+    fun enqueueFolder(folder: AudioFolder, recursive: Boolean = true, operation: QueueOperation): Job =
+        synchronized(queueMutationLock) {
+        val request = folderQueueRequest.incrementAndGet()
+        folderQueueJob?.cancel()
+        val initial = mutableState.value
+        val selectedSource = sources[folder.sourceId]
+        val job = scope.launch {
+            if (request != folderQueueRequest.get()) return@launch
+            mutableState.value = mutableState.value.copy(busy = true, status = "Scanning ${folder.name}…")
+            try {
+                requireNotNull(selectedSource) { "Folder source unavailable" }
+                val result = FolderQueueAssembler(
+                    selectedSource, TrackSortPolicy(listOf(initial.sortKey, TrackSortKey.NATURAL_FILENAME)),
+                ).build(folder.id, recursive)
+                currentCoroutineContext().ensureActive()
+                val committed = synchronized(queueMutationLock) {
+                    if (request != folderQueueRequest.get()) return@synchronized null
+                    val current = mutableState.value
+                    if (current.queue != initial.queue || current.audioTabs.activeTabId != initial.audioTabs.activeTabId ||
+                        source !== selectedSource || sources[folder.sourceId] !== selectedSource
+                    ) {
+                        mutableState.value = current.copy(busy = false, status = "Queue or source changed; folder scan discarded.")
+                        return@synchronized null
+                    }
+                    val queue = FolderQueuePlan.apply(current.queue, operation, result)
+                    if (queue !== current.queue) updateQueue(queue)
+                    mutableState.value = mutableState.value.copy(
+                        busy = false,
+                        status = when {
+                            result.isPartial -> "Folder scan incomplete; queue preserved. Retry."
+                            result.entries.isEmpty() -> "No playable audio found; queue preserved."
+                            queue === current.queue -> "All resolved tracks are already queued."
+                            else -> "Resolved ${result.entries.size} tracks."
+                        },
+                    )
+                    if (queue !== current.queue) queue else null
+                }
+                if (operation == QueueOperation.REPLACE && committed != null &&
+                    request == folderQueueRequest.get() && mutableState.value.queue == committed
+                ) playCurrent(resumeOverrideMillis = 0)
+            } catch (_: CancellationException) {
+                if (request == folderQueueRequest.get()) mutableState.value = mutableState.value.copy(
+                    busy = false, status = "Queue scan cancelled; queue preserved.",
+                )
+            } catch (_: Exception) {
+                if (request == folderQueueRequest.get()) mutableState.value = mutableState.value.copy(
+                    busy = false, status = "Could not scan folder; queue preserved. Retry.",
+                )
+            }
+        }
+        folderQueueJob = job
+        job
     }
 
     fun play(track: AudioTrack) = scope.launch {
@@ -1455,7 +1507,7 @@ class DesktopController(
         )
     }
 
-    private fun updateQueue(queue: PlaybackQueue) {
+    private fun updateQueue(queue: PlaybackQueue) = synchronized(queueMutationLock) {
         checkpoint(mutableState.value.playback, force = true)
         val before = mutableState.value
         val previousIdentity = before.queue.current?.track?.let { MediaIdentity.encode(it.sourceId, it.id) }
@@ -1909,6 +1961,10 @@ class DesktopController(
     override fun close() {
         if (!closing.compareAndSet(false, true)) return
         cancelPCloudRestore()
+        synchronized(queueMutationLock) {
+            folderQueueRequest.incrementAndGet()
+            folderQueueJob?.cancel()
+        }
         runCatching { checkpoint(mutableState.value.playback, force = true) }
         runCatching { detachLocalBinding() }
         runCatching { sleepMonitor?.close() }

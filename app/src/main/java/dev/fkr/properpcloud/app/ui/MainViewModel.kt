@@ -32,6 +32,7 @@ import dev.fkr.properpcloud.core.model.AudiobookPlaybackPolicy
 import dev.fkr.properpcloud.core.model.AudiobookResumePoint
 import dev.fkr.properpcloud.core.model.FolderQueueAssembler
 import dev.fkr.properpcloud.core.model.FolderQueueBuilder
+import dev.fkr.properpcloud.core.model.FolderQueuePlan
 import dev.fkr.properpcloud.core.model.LibrarySearch
 import dev.fkr.properpcloud.core.model.LibrarySearchRequest
 import dev.fkr.properpcloud.core.model.MediaIdentity
@@ -89,6 +90,7 @@ class MainViewModel(
     val state: StateFlow<AppUiState> = _state.asStateFlow()
     private var folderJob: Job? = null
     private var queueJob: Job? = null
+    private var folderQueueRequest: Long = 0
     private var searchJob: Job? = null
     private var queuePersistenceJob: Job? = null
     private var tabPersistenceJob: Job? = null
@@ -1072,34 +1074,52 @@ class MainViewModel(
     }
 
     fun enqueueFolder(folder: AudioFolder, operation: QueueOperation, recursive: Boolean = true) {
+        val request = ++folderQueueRequest
         queueJob?.cancel()
-        _state.value = _state.value.copy(
+        val initial = _state.value
+        val revision = queueMutationRevision
+        val source = container.sources.source(folder.sourceId)
+        if (source == null || container.sources.current.value !== source) {
+            _state.value = initial.copy(queueBuilding = false, message = "Folder source unavailable; queue preserved.")
+            return
+        }
+        _state.value = initial.copy(
             queueBuilding = true,
             message = if (recursive) "Scanning folder tree…" else "Reading folder…",
         )
         queueJob = viewModelScope.launch {
             try {
                 val result = FolderQueueAssembler(
-                    container.sources.current.value,
-                    TrackSortPolicy(listOf(_state.value.sortKey, TrackSortKey.NATURAL_FILENAME)),
+                    source,
+                    TrackSortPolicy(listOf(initial.sortKey, TrackSortKey.NATURAL_FILENAME)),
                 ).build(folder.id, recursive)
-                if (result.entries.isEmpty()) {
+                currentCoroutineContext().ensureActive()
+                if (request != folderQueueRequest) return@launch
+                val current = _state.value
+                if (queueMutationRevision != revision || current.queue != initial.queue ||
+                    current.audioTabs.activeTabId != initial.audioTabs.activeTabId ||
+                    container.sources.current.value !== source || container.sources.source(folder.sourceId) !== source
+                ) {
+                    _state.value = current.copy(queueBuilding = false, message = "Queue or source changed; folder scan discarded.")
+                    return@launch
+                }
+                val queue = FolderQueuePlan.apply(current.queue, operation, result)
+                if (queue === current.queue) {
                     _state.value = _state.value.copy(
                         queueBuildReport = result,
                         queueBuilding = false,
-                        message = "No playable audio found; the existing queue was preserved.",
+                        message = when {
+                            result.isPartial -> "Folder scan incomplete; the existing queue was preserved. Retry."
+                            result.entries.isEmpty() -> "No playable audio found; the existing queue was preserved."
+                            else -> "All resolved tracks are already queued."
+                        },
                     )
                     return@launch
                 }
-                val queue = QueueReducer.apply(_state.value.queue, operation, result.entries)
                 _state.value = _state.value.copy(
                     queueBuildReport = result,
                     queueBuilding = false,
-                    message = if (result.isPartial) {
-                        "Queued ${result.entries.size} items with ${result.omissions.size} omission(s)."
-                    } else {
-                        "Queued ${result.entries.size} items."
-                    },
+                    message = "Resolved ${result.entries.size} items.",
                 )
                 if (
                     operation == QueueOperation.REPLACE &&
@@ -1130,16 +1150,30 @@ class MainViewModel(
                     commitQueue(restoredQueue)
                     playbackConnection.setPlaybackSpeed(tabs.active.playbackSpeed)
                     playbackConnection.setQueue(restoredQueue, play = true, startPositionMillis = startAt)
+                } else if (operation == QueueOperation.REPLACE) {
+                    applyQueue(queue, play = true)
                 } else {
-                    applyQueue(queue, play = operation == QueueOperation.REPLACE)
+                    // setQueue replaces the Media3 timeline; carry the live position and
+                    // play state when the selected stable entry remains unchanged.
+                    val playback = _state.value.playback
+                    val selected = current.queue.current?.track
+                    val mediaId = selected?.let { MediaIdentity.encode(it.sourceId, it.id) }
+                    val sameMedia = mediaId != null && playback.mediaId == mediaId && queue.current == current.queue.current
+                    val position = if (sameMedia) playback.positionMillis else
+                        if (selected != null && queue.current == current.queue.current)
+                            _state.value.audioTabs.active.playbackPositionMillis else 0
+                    flushPlaybackProgress()
+                    commitQueue(queue)
+                    playbackConnection.setQueue(queue, play = sameMedia && playback.isPlaying,
+                        startPositionMillis = position.coerceAtLeast(0))
                 }
             } catch (_: CancellationException) {
-                _state.value = _state.value.copy(
+                if (request == folderQueueRequest) _state.value = _state.value.copy(
                     queueBuilding = false,
                     message = "Queue scan cancelled; the previous queue was preserved.",
                 )
             } catch (error: Exception) {
-                _state.value = _state.value.copy(
+                if (request == folderQueueRequest) _state.value = _state.value.copy(
                     queueBuilding = false,
                     message = error.sourceUserMessage("Could not build queue"),
                 )
@@ -1148,8 +1182,9 @@ class MainViewModel(
     }
 
     fun cancelQueueBuild() {
+        folderQueueRequest += 1
         queueJob?.cancel()
-        _state.value = _state.value.copy(queueBuilding = false)
+        _state.value = _state.value.copy(queueBuilding = false, message = "Queue scan cancelled; the previous queue was preserved.")
     }
 
     fun selectQueueItem(index: Int) {

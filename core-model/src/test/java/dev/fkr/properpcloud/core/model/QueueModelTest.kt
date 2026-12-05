@@ -90,6 +90,71 @@ class QueueModelTest {
     }
 
     @Test
+    fun folderPlanParityWithSeededQueueAndDirectOnly() = runTest {
+        val source = FakeAudioSource(mapOf(
+            root.id to listOf(folder),
+            folder.id to listOf(nested, track("10.mp3", folder.id), track("2.mp3", folder.id)),
+            nested.id to listOf(track("1.mp3", nested.id)),
+        ))
+        val seed = PlaybackQueue(7, listOf(entry("seed-a.mp3"), entry("seed-b.mp3")), 1)
+        val result = FolderQueueAssembler(source).build(root.id)
+        val play = FolderQueuePlan.apply(seed, QueueOperation.REPLACE, result)
+        val append = FolderQueuePlan.apply(seed, QueueOperation.APPEND, result)
+        assertEquals(listOf("2.mp3", "10.mp3", "1.mp3"), play.entries.map { it.track.name })
+        assertEquals(play.entries, append.entries.drop(seed.entries.size))
+        assertEquals(seed.entries, append.entries.take(seed.entries.size))
+        assertEquals(seed.currentIndex, append.currentIndex)
+        assertEquals(0, play.currentIndex)
+        assertSame(seed, FolderQueuePlan.apply(seed, QueueOperation.REPLACE,
+            FolderQueueAssembler(source).build(root.id, recursive = false)))
+        assertEquals(listOf("2.mp3", "10.mp3"),
+            FolderQueueAssembler(source).build(folder.id, recursive = false).entries.map { it.track.name })
+        assertSame(append, FolderQueuePlan.apply(append, QueueOperation.APPEND, result))
+    }
+
+    @Test
+    fun partialAndEmptyScanCannotReplaceOrAppend() = runTest {
+        val seed = PlaybackQueue(9, listOf(entry("seed.mp3")), 0)
+        val partial = FolderQueueAssembler(FakeAudioSource(
+            mapOf(folder.id to listOf(track("1.mp3", folder.id), nested)), failOn = nested.id
+        )).build(folder.id)
+        val empty = FolderQueueAssembler(FakeAudioSource(emptyMap())).build(folder.id)
+        assertTrue(partial.entries.isNotEmpty())
+        assertTrue(partial.isPartial)
+        for (operation in listOf(QueueOperation.REPLACE, QueueOperation.APPEND)) {
+            assertSame(seed, FolderQueuePlan.apply(seed, operation, partial))
+            assertSame(seed, FolderQueuePlan.apply(seed, operation, empty))
+        }
+    }
+
+    @Test
+    fun providerCancellationIsNotAnOmissionEvenAtLastFolder() = runTest {
+        val delegate = FakeAudioSource(emptyMap())
+        val source = object : AudioSource by delegate {
+            override suspend fun list(folderId: NodeId): List<MediaNode> {
+                throw kotlinx.coroutines.CancellationException("fixture cancellation")
+            }
+        }
+        try {
+            FolderQueueAssembler(source).build(root.id)
+            throw AssertionError("Cancellation was swallowed")
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            // Expected: no QueueBuildResult can be applied.
+        }
+    }
+
+    @Test
+    fun traversalLimitAndCyclesAreBounded() = runTest {
+        val source = FakeAudioSource(mapOf(root.id to listOf(folder), folder.id to listOf(root, nested)))
+        val limited = FolderQueueAssembler(source, maxFolders = 1).build(root.id)
+        assertEquals(1, limited.visitedFolders)
+        assertTrue(limited.isPartial)
+        val complete = FolderQueueAssembler(source).build(root.id)
+        assertEquals(3, complete.visitedFolders)
+        assertFalse(complete.isPartial)
+    }
+
+    @Test
     fun mediaIdentityRoundTripsOpaqueIds() {
         val encoded = MediaIdentity.encode(SourceId("pcloud"), NodeId("pcloud:file:42"))
         assertEquals(SourceId("pcloud") to NodeId("pcloud:file:42"), MediaIdentity.decode(encoded))

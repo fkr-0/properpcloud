@@ -1,0 +1,111 @@
+package dev.fkr.properpcloud.desktop
+
+import dev.fkr.properpcloud.core.model.AudioFolder
+import dev.fkr.properpcloud.core.model.AudioSource
+import dev.fkr.properpcloud.core.model.AudioTrack
+import dev.fkr.properpcloud.core.model.MediaNode
+import dev.fkr.properpcloud.core.model.NodeId
+import dev.fkr.properpcloud.core.model.QueueOperation
+import dev.fkr.properpcloud.desktop.data.DesktopDemoAudioSource
+import dev.fkr.properpcloud.desktop.platform.XdgPaths
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.nio.file.Files
+
+class DesktopFolderQueueTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun folderCommandsResolveSameDescendantsAndRejectIncompleteOrStaleScan() = runBlocking {
+        val dir = temporary.root.toPath()
+        val paths = XdgPaths(dir.resolve("cfg"), dir.resolve("data"), dir.resolve("cache"),
+            dir.resolve("run")).create()
+        val fake = dir.resolve("fake-mpv")
+        requireNotNull(javaClass.getResourceAsStream("/dev/fkr/properpcloud/desktop/playback/fake-mpv.py")).use {
+            Files.copy(it, fake)
+        }
+        check(fake.toFile().setExecutable(true))
+        val generated = DesktopDemoAudioSource(paths.cache.resolve("demo-media"))
+        val folders = generated.list(generated.root.id).filterIsInstance<AudioFolder>()
+        val book = folders.first { it.name == "Audiobooks" }
+        val nested = generated.list(book.id).filterIsInstance<AudioFolder>().single()
+        val seed = generated.list(folders.first { it.name == "Field recordings" }.id)
+            .filterIsInstance<AudioTrack>().first()
+        val extra = generated.list(folders.first { it.name == "Numbered tracks" }.id)
+            .filterIsInstance<AudioTrack>().first()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val source = object : AudioSource by generated {
+            @Volatile var failing = false
+            @Volatile var waiting = false
+            override suspend fun list(folderId: NodeId): List<MediaNode> {
+                if (folderId == nested.id) {
+                    if (waiting) {
+                        entered.complete(Unit)
+                        release.await()
+                    }
+                    if (failing) error("fixture child unavailable")
+                }
+                return generated.list(folderId)
+            }
+        }
+        DesktopController(paths = paths, demoSourceFactory = { source },
+            mpvExecutable = fake.toString()).use { controller ->
+            withTimeout(10_000) {
+                controller.state.first { it.currentFolder?.id == generated.root.id && !it.busy }
+            }
+            controller.enqueue(seed).join()
+            val seeded = controller.state.value.queue
+            assertEquals(seed.id, seeded.current?.track?.id)
+
+            controller.enqueueFolder(book, recursive = false, operation = QueueOperation.APPEND).join()
+            assertEquals(seeded, controller.state.value.queue)
+
+            controller.enqueueFolder(book, operation = QueueOperation.APPEND).join()
+            val appended = controller.state.value.queue
+            assertEquals(seeded.entries, appended.entries.take(seeded.entries.size))
+            assertEquals(seeded.currentIndex, appended.currentIndex)
+            val added = appended.entries.drop(seeded.entries.size)
+            assertEquals(listOf("01 - A Door in the Rain.wav", "02 - Map of Quiet Streets.wav",
+                "03 - Cloud Archive.wav"), added.map { it.track.name })
+
+            source.failing = true
+            controller.enqueueFolder(book, operation = QueueOperation.REPLACE).join()
+            assertEquals(appended, controller.state.value.queue)
+            assertFalse(controller.state.value.busy)
+            source.failing = false
+
+            source.waiting = true
+            val pending = controller.enqueueFolder(book, operation = QueueOperation.REPLACE)
+            withTimeout(10_000) { entered.await() }
+            controller.enqueue(extra).join()
+            val edited = controller.state.value.queue
+            release.complete(Unit)
+            pending.join()
+            assertEquals(edited, controller.state.value.queue)
+            source.waiting = false
+
+            controller.enqueueFolder(book, operation = QueueOperation.REPLACE).join()
+            assertEquals(added, controller.state.value.queue.entries)
+            assertEquals(0, controller.state.value.queue.currentIndex)
+            // Real controller -> real Unix IPC -> deterministic fake peer. The audio file
+            // itself is generated by the production demo source; fake mpv does not decode it.
+            assertTrue(controller.state.value.status.startsWith("Playing "))
+            val stream = generated.resolveStream(added.first().track.id)
+            val media = java.nio.file.Path.of(java.net.URI(stream.url))
+            assertTrue(Files.size(media) > 44)
+            assertEquals("RIFF", Files.newInputStream(media).use {
+                String(it.readNBytes(4), Charsets.US_ASCII)
+            })
+            assertTrue(Files.readString(paths.runtime.resolve("commands.jsonl")).contains("loadfile"))
+        }
+    }
+}

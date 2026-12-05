@@ -24,6 +24,7 @@ import dev.fkr.properpcloud.core.model.NodeInspection
 import dev.fkr.properpcloud.core.model.PlaybackProgress
 import dev.fkr.properpcloud.core.model.PlaybackQueue
 import dev.fkr.properpcloud.core.model.QueueEntry
+import dev.fkr.properpcloud.core.model.QueueOperation
 import dev.fkr.properpcloud.core.model.SourceId
 import dev.fkr.properpcloud.core.model.StreamHandle
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +55,88 @@ class MainViewModelTest {
         Dispatchers.resetMain()
         runBlocking { AppPreferencesRepository(context).clearAudioTabsForTests() }
         context.filesDir.resolve("datastore/properpcloud.preferences_pb").delete()
+    }
+
+    @Test
+    fun folderCommandsResolveSameDescendantsAndPreserveActivePlaybackOnAppend() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val playback = FakePlaybackController()
+        val generated = GeneratedTestAudioSource(context)
+        val root = generated.root
+        val folders = generated.list(root.id).filterIsInstance<AudioFolder>()
+        val book = folders.first { it.name == "Audiobooks" }
+        val nested = generated.list(book.id).filterIsInstance<AudioFolder>().single()
+        val seedFolder = folders.first { it.name == "Field recordings" }
+        val seed = generated.list(seedFolder.id).filterIsInstance<AudioTrack>().first()
+        var failing = false
+        var waiting: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+        val source = object : AudioSource by generated {
+            override suspend fun list(folderId: NodeId): List<MediaNode> {
+                if (folderId == nested.id) {
+                    waiting?.await()
+                    if (failing) error("fixture child unavailable")
+                }
+                return generated.list(folderId)
+            }
+        }
+        val container = AppContainer(context.applicationContext as Application,
+            applicationScope = this, disconnectedSource = source)
+        withViewModel(container, playback) { viewModel ->
+            for (attempt in 0 until 200) {
+                advanceUntilIdle()
+                if (viewModel.state.value.currentFolder?.id == root.id) break
+                Thread.sleep(10)
+            }
+            viewModel.enqueueTrack(seed, QueueOperation.REPLACE)
+            playback.emit(PlaybackUiState(connected = true,
+                mediaId = MediaIdentity.encode(seed.sourceId, seed.id), isPlaying = true,
+                positionMillis = 1234L, durationMillis = seed.durationMillis ?: 7000))
+            advanceUntilIdle()
+            val seeded = viewModel.state.value.queue
+
+            // The selected folder has no direct media; this invokes the production action.
+            viewModel.enqueueFolder(book, QueueOperation.APPEND, recursive = false)
+            advanceUntilIdle()
+            assertEquals(seeded, viewModel.state.value.queue)
+
+            viewModel.enqueueFolder(book, QueueOperation.APPEND)
+            advanceUntilIdle()
+            val appended = viewModel.state.value.queue
+            assertEquals(seeded.entries, appended.entries.take(seeded.entries.size))
+            assertEquals(seeded.currentIndex, appended.currentIndex)
+            assertEquals(true, playback.lastSetQueuePlay)
+            assertEquals(1234L, playback.lastSetQueuePositionMillis)
+            val added = appended.entries.drop(seeded.entries.size)
+            assertEquals(listOf("01 - A Door in the Rain.wav", "02 - Map of Quiet Streets.wav",
+                "03 - Cloud Archive.wav"), added.map { it.track.name })
+
+            failing = true
+            viewModel.enqueueFolder(book, QueueOperation.REPLACE)
+            advanceUntilIdle()
+            assertEquals(appended, viewModel.state.value.queue)
+            assertTrue(viewModel.state.value.queueBuildReport?.isPartial == true)
+            failing = false
+
+            waiting = kotlinx.coroutines.CompletableDeferred()
+            viewModel.enqueueFolder(book, QueueOperation.REPLACE)
+            advanceUntilIdle()
+            viewModel.cancelQueueBuild()
+            waiting?.complete(Unit)
+            waiting = null
+            advanceUntilIdle()
+            assertEquals(appended, viewModel.state.value.queue)
+
+            viewModel.enqueueFolder(book, QueueOperation.REPLACE)
+            advanceUntilIdle()
+            assertEquals(added, viewModel.state.value.queue.entries)
+            assertEquals(true, playback.lastSetQueuePlay)
+            assertEquals(added, playback.lastSetQueue?.entries)
+            // Actual generated media capability, not a network URL or mock audio payload.
+            val media = generated.resolveStream(added.first().track.id)
+            val file = java.io.File(java.net.URI(media.url))
+            assertTrue(file.length() > 44L)
+            assertEquals("RIFF", file.inputStream().use { String(it.readNBytes(4), Charsets.US_ASCII) })
+        }
     }
 
     @Test
