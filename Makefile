@@ -20,7 +20,7 @@ PCLOUD_CLIENT_ID ?= $(DOTENV_PCLOUD_CLIENT_ID)
 export PROPERPCLOUD_BUILD_IMAGE := $(IMAGE)
 export PCLOUD_CLIENT_ID
 
-.PHONY: help oauth-config-check oauth-config-test media-library-test media-library-init media-library-dry-run media-library-import media-library-adopt-existing media-library-adopt-existing-apply media-library-sync-music media-library-sync-music-apply media-library-verify media-library-space media-library-cleanup music-organize-plan toolchain-archive robolectric-runtime appimage-tool image image-no-cache doctor wrapper-check spec release-check release-client-id-check release-artifacts release-020-readiness release-020-pretag release-020-readiness-strict dependencies fast-test local-check test desktop-test desktop-smoke desktop-crash-recovery-smoke desktop-local-tag-recovery-process-smoke desktop-resilience-soak desktop-clean-profile-smoke desktop-mpris-smoke desktop-locked-keyring-smoke desktop-accessibility-audit desktop-sleep-monitor-smoke desktop-session-audit desktop-run desktop-package desktop-appimage desktop-appimage-smoke desktop-flatpak desktop-flatpak-smoke arch-package-gate linux-packages linux-package-smoke linux-ci docs-install docs-build lint build check ci shell compose install clean
+.PHONY: help oauth-config-check oauth-config-test media-library-test media-library-init media-library-dry-run media-library-import media-library-adopt-existing media-library-adopt-existing-apply media-library-sync-music media-library-sync-music-apply media-library-verify media-library-space media-library-cleanup music-organize-plan toolchain-archive robolectric-runtime appimage-tool image image-no-cache doctor wrapper-check spec release-check release-client-id-check release-artifacts release-020-readiness release-020-pretag release-020-readiness-strict dependencies fast-test local-check test desktop-test desktop-smoke desktop-crash-recovery-smoke desktop-local-tag-recovery-process-smoke desktop-resilience-soak desktop-clean-profile-smoke desktop-mpris-smoke desktop-locked-keyring-smoke desktop-accessibility-audit desktop-sleep-monitor-smoke desktop-session-audit desktop-run desktop-package desktop-appimage desktop-appimage-smoke desktop-flatpak desktop-flatpak-smoke arch-package-gate linux-packages linux-package-smoke linux-ci docs-install docs-build lint build check ci ci-dependency-preflight shell compose install clean
 .NOTPARALLEL: linux-ci linux-packages linux-package-smoke
 
 help: ## Show available targets.
@@ -287,9 +287,12 @@ build: oauth-config-check ## Build the debug APK in Docker.
 check: oauth-config-test oauth-config-check robolectric-runtime ## Run tests, lint, and debug assembly in one Gradle invocation.
 	@bash ./scripts/docker-run.sh test lint :app:assembleDebug :desktop-app:createDistributable
 
-ci: oauth-config-test oauth-config-check release-check robolectric-runtime docs-build ## Execute the complete repository verification set.
+ci-dependency-preflight: ## Resolve build plugins and configuration; refresh metadata once on resolution failure.
+	@bash scripts/ci-dependency-preflight.sh bash scripts/docker-run.sh
+
+ci: oauth-config-test oauth-config-check release-check robolectric-runtime docs-build ci-dependency-preflight ## Execute the complete repository verification set.
 	@bash ./scripts/retry-transient-command.sh bash ./scripts/docker-run.sh \
-	  --configuration-cache \
+	  --no-configuration-cache \
 	  --build-cache \
 	  test \
 	  lint \

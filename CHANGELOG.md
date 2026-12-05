@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Limit Google Maven lookups to Android-related groups; add a bounded configuration-only dependency refresh for missing pinned plugin markers and transient repository errors.
+- Isolate exact CI dependency caches by workflow and toolchain inputs, and disable configuration-cache warning mode during full CI and signed APK assembly.
+
 ## [0.4.0-rc.1] - 2026-12-04
 
 First testing release for the 0.4 minor line, consolidating the unpublished 0.3.3–0.3.5 development checkpoints since v0.3.2.

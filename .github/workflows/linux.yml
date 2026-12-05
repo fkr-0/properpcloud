@@ -44,11 +44,10 @@ jobs:
       - name: Cache Gradle data
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .cache/gradle
-          key: linux-gradle-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
-          restore-keys: |
-            linux-gradle-${{ runner.os }}-
-            gradle-${{ runner.os }}-
+          path: |
+            .cache/gradle/caches/modules-2
+            .cache/gradle/wrapper/dists
+          key: linux-gradle-deps-v2-${{ runner.os }}-${{ hashFiles('Dockerfile', 'gradle.properties', 'gradle/wrapper/*', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
 
       - name: Fetch verified Android tools archive
         run: make toolchain-archive
@@ -61,6 +60,9 @@ jobs:
           tags: properpcloud/android-build:2026.08
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Resolve Gradle build plugins
+        run: make ci-dependency-preflight
 
       - name: Verify native Linux client
         run: make linux-ci DESKTOP_JAVA_HOME="$JAVA_HOME"

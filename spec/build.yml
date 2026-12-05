@@ -64,7 +64,7 @@ build:
       local: project .cache/gradle ignored by Git
       toolchain_archive: project .cache/toolchain with resumable segmented download and SHA-256 gate
       Robolectric_runtime: project .cache/robolectric with explicit Android 16 artifact and SHA-256 gate
-      CI: content-addressed cache keyed by wrapper and Gradle scripts
+      CI: exact per-workflow dependency and wrapper cache keyed by toolchain, Gradle properties, version catalog and all Gradle scripts; no cross-version restore keys or task/configuration caches
       prohibited:
         - mount complete host home
         - include credential stores
@@ -112,12 +112,14 @@ build:
     enabled:
       - parallel execution
       - local build cache
-      - configuration cache with warnings during bootstrap
+      - configuration cache with warnings for local development; disabled for make ci and signed release assembly
       - non-transitive R classes
     migration_to_strict:
       condition: all tasks used by CI are configuration-cache compatible
       action: change configuration-cache problems from warn to fail
     dependency_controls:
+      repositories: Filter Google Maven to Android-related groups; resolve Kotlin and other JVM plugins through Maven Central or Gradle Plugin Portal. Keep non-exclusive AndroidX fallback for desktop variants.
+      preflight: Run Gradle help without configuration cache before CI; on a known catalog plugin resolution failure or explicit transient HTTP response, refresh metadata exactly once with info diagnostics. Other failures remain fatal. Never retry test failures through this preflight.
       required_future_steps:
         - Generate dependency verification metadata with SHA-256.
         - Commit dependency locks for resolvable production configurations where practical.

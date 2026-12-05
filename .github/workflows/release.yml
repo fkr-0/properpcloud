@@ -90,12 +90,10 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            .cache/gradle
+            .cache/gradle/caches/modules-2
+            .cache/gradle/wrapper/dists
             .cache/robolectric
-          key: release-gradle-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
-          restore-keys: |
-            release-gradle-${{ runner.os }}-
-            gradle-${{ runner.os }}-
+          key: release-gradle-deps-v2-${{ runner.os }}-${{ hashFiles('Dockerfile', 'gradle.properties', 'gradle/wrapper/*', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
 
       - name: Fetch verified Android tools archive
         run: make toolchain-archive
@@ -121,7 +119,7 @@ jobs:
         run: make ci
 
       - name: Build signed release APK
-        run: bash scripts/docker-run.sh :app:assembleRelease
+        run: bash scripts/docker-run.sh --no-configuration-cache --no-build-cache :app:assembleRelease
 
       - name: Upload release verification reports
         if: always()
