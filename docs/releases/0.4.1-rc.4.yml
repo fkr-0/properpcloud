@@ -1,0 +1,17 @@
+version: 0.4.1-rc.4
+tag: v0.4.1-rc.4
+status: candidate
+date: 2026-12-05
+base_release: v0.4.1-rc.3
+objective: Correct release comparison links and complete primary queue host and clear ordering repairs.
+verification:
+  - RC.3 failure confirmed from GitHub job logs; fixed comparison links pass the existing release regression.
+  - Source commit 36a4b75a743a32778ae1fd23bf2e5d1350ddcd5b includes 35 passing focused JVM and Android tests and 168 host checks.
+  - See docs/qualification/041-p1-repair.md for exact scope and evidence.
+known_limits:
+  - Signed APK and installed Flatpak qualification require tag-driven CI.
+  - Physical Android and live provider authentication remain unverified.
+  - G4 native Back follow-up remains separate from this candidate.
+publication:
+  intended_tag: v0.4.1-rc.4
+  policy: annotated immutable tag, prerelease, never latest stable
