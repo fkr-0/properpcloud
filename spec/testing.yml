@@ -144,7 +144,11 @@ testing:
         TEST-QUEUE-OMISSIONS:
           expect: structured counts without credential data
         TEST-QUEUE-RECURSIVE:
-          expect: deterministic path grouping and bounded source concurrency
+          expect: identical ordered Play and Enqueue candidates through child and grandchild folders, including a root with no direct audio; bounded source concurrency
+        TEST-QUEUE-FOLDER-COMMAND-PARITY:
+          expect: Android and Linux production command adapters replace or append the same generated playable descendants; append preserves existing selection and playback position
+        TEST-QUEUE-FOLDER-FAIL-CLOSED:
+          expect: empty, incomplete, cancelled, and stale scans do not replace or append; direct-only excludes descendants
         TEST-ANDROID-PLAY-FOLDER-RECURSIVE:
           expect: primary Android Play folder requests subtree traversal and reaches playable descendants when the selected folder has no direct audio
         TEST-QUEUE-CANCEL:

@@ -1,5 +1,6 @@
 package dev.fkr.properpcloud.core.model
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -201,6 +202,26 @@ object QueueReducer {
     }
 }
 
+/**
+ * One fail-closed planning boundary for both clients. Partial discoveries remain
+ * available for diagnostics but require a separate explicit acceptance command.
+ * Keep the existing stable-ID policy, including deduplication against the queue.
+ */
+object FolderQueuePlan {
+    fun apply(previous: PlaybackQueue, operation: QueueOperation, result: QueueBuildResult): PlaybackQueue {
+        if (result.isPartial || result.entries.isEmpty()) return previous
+        if (operation != QueueOperation.APPEND) return QueueReducer.apply(previous, operation, result.entries)
+        val seen = previous.entries.mapTo(mutableSetOf()) { it.track.sourceId to it.track.id }
+        val added = result.entries.filter { seen.add(it.track.sourceId to it.track.id) }
+        if (added.isEmpty()) return previous
+        return previous.copy(
+            generation = previous.generation + 1,
+            entries = previous.entries + added,
+            currentIndex = if (previous.entries.isEmpty()) 0 else previous.currentIndex,
+        )
+    }
+}
+
 class FolderQueueAssembler(
     private val source: AudioSource,
     private val sortPolicy: TrackSortPolicy = TrackSortPolicy(),
@@ -215,16 +236,24 @@ class FolderQueueAssembler(
         while (pending.isNotEmpty()) {
             currentCoroutineContext().ensureActive()
             val current = pending.removeFirst()
-            if (!visited.add(current)) continue
-            if (visited.size > maxFolders) {
+            if (current in visited) continue
+            if (visited.size >= maxFolders) {
                 omissions += QueueOmission(current, "folder limit exceeded")
                 break
             }
+            visited.add(current)
 
             val children = try {
                 source.list(current)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
-                omissions += QueueOmission(current, error.message ?: error::class.simpleName.orEmpty())
+                omissions += QueueOmission(current, error::class.simpleName ?: "listing failed")
+                continue
+            }
+            currentCoroutineContext().ensureActive()
+            if (children.any { it.sourceId != source.id }) {
+                omissions += QueueOmission(current, "source identity mismatch")
                 continue
             }
             val sorted = FolderQueueBuilder.sortNodes(children, sortPolicy)
@@ -234,8 +263,10 @@ class FolderQueueAssembler(
             }
         }
 
+        currentCoroutineContext().ensureActive()
+        val seenTracks = mutableSetOf<Pair<SourceId, NodeId>>()
         return QueueBuildResult(
-            entries = tracks,
+            entries = tracks.filter { seenTracks.add(it.track.sourceId to it.track.id) },
             visitedFolders = visited.size,
             omissions = omissions,
         )

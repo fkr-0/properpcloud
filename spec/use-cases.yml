@@ -225,7 +225,7 @@ use_cases:
       tests: [TEST-SEARCH-THRESHOLD, TEST-SEARCH-FILENAME-CASE, TEST-SEARCH-FILTERS, TEST-SEARCH-PREFERENCES, TEST-SEARCH-UI]
     UC-QUEUE-FOLDER:
       traces: [REQ-QUEUE, REQ-SORTING]
-      title: Build queue from direct folder children
+      title: Build queue from explicitly selected direct folder children
       input:
         folder_id: stable source node ID
         operation: replace | append | next | shuffle
@@ -241,8 +241,8 @@ use_cases:
         - app: Persist queue atomically.
         - app: Resolve first selected item just in time when play intent requires it.
       partial:
-        - Omit unsupported or inaccessible files.
-        - Commit valid files and show omission count and reasons.
+        - Exclude unsupported non-audio nodes.
+        - Preserve the queue on listing failure or incomplete discovery; report omissions and allow retry.
       empty:
         - Preserve existing queue.
         - Explain no direct playable children and offer subtree action.
@@ -250,7 +250,7 @@ use_cases:
     UC-QUEUE-SUBTREE:
       traces: [REQ-QUEUE, REQ-SORTING, REQ-RESILIENCE]
       title: Build queue from recursive subtree
-      trigger: User chooses play or append subtree.
+      trigger: Default Play folder or Enqueue folder, including folders containing only subfolders.
       safeguards:
         - Preview known or estimated size when large.
         - Support cancellation without queue mutation.
@@ -260,14 +260,17 @@ use_cases:
         - app: Emit discovery progress by folders, files, and bytes when known.
         - app: Collect stable candidates and omission report.
         - app: Group by relative folder path when configured.
-        - app: Apply deterministic ordering.
-        - app: Commit atomically after completion or explicit partial acceptance.
+        - app: Apply the same per-folder track order and breadth-first natural folder traversal for both commands.
+        - app: Collapse repeated source/node identities at first occurrence; append skips identities already queued without removing existing entries.
+        - app: Reject cancelled, stale, empty or incomplete scans before mutation; no implicit partial acceptance.
+        - app: Replace starts playback; append keeps existing selection and playback position, and selects the first entry without autoplay when initially empty.
+        - app: Explicit direct-only enqueue resolves immediate children with the same ordering and safeguards.
       failure_policy:
         authentication_failure: Abort and preserve current queue.
         root_not_found: Abort and preserve current queue.
         inaccessible_child: Record omission and continue.
-        transient_network: Offer retry, accept partial, or cancel.
-      tests: [TEST-QUEUE-RECURSIVE, TEST-QUEUE-CANCEL, TEST-QUEUE-PARTIAL]
+        transient_network: Preserve queue and offer retry or cancel; partial acceptance requires a separate explicit command.
+      tests: [TEST-QUEUE-RECURSIVE, TEST-QUEUE-CANCEL, TEST-QUEUE-PARTIAL, TEST-QUEUE-FOLDER-COMMAND-PARITY, TEST-QUEUE-FOLDER-FAIL-CLOSED]
     UC-PLAYER-OPEN-FOLDER:
       traces: [REQ-NAVIGATION]
       title: Open containing folder from playback
