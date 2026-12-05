@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2-rc.1] - 2026-12-05
+
+### Added
+
+- Linux browser-based pCloud OAuth with a registered loopback callback, validated state and region, and existing Secret Service token persistence.
+
+### Changed
+
+- Open sign-in on desktop startup after saved-session restoration fails or no session exists.
+- Remove the user-facing offline demo and redundant library, queue and playback hints; retain generated media only for explicit smoke diagnostics.
+- New profiles start with one neutral Library tab at the source root. Existing saved tabs are preserved.
+
+### Known limitations
+
+- Register the Linux callback URI in the pCloud application settings before live sign-in. Live provider and packaged-browser authorization still require qualification.
+
 ## [0.4.1-rc.5] - 2026-12-05
 
 ### Fixed
@@ -344,8 +360,7 @@ First testing release for the 0.4 minor line, consolidating the unpublished 0.3.
   browse the server-generated folder tree, restore stable server queue identities, and resolve
   fresh server playback tickets through the existing Media3 path instead of scanning pCloud on
   the device.
-- Added persistent tabbed audio sessions on Android and Linux with the default Hörbücher, Musik,
-  DJ/Auflege, Sci-Fi, Krimi, and Fantasy roots. Each tab keeps its own pCloud browser location,
+- Added persistent tabbed audio sessions on Android and Linux with configurable library roots. Each tab keeps its own pCloud browser location,
   queue/current item, resume position, speed, volume, shuffle, and repeat state; switching tabs
   checkpoints and pauses the old tab and restores the new tab without autoplay.
 - Added active-tab tree search, name/date/size sorting, current-track and last-played/progress
@@ -1136,7 +1151,8 @@ First testing release for the 0.4 minor line, consolidating the unpublished 0.3.
 - Live pCloud OAuth, folder UI, persisted queue/progress, and production playback flows
   are intentionally scheduled for `0.1.0`.
 
-[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.4.1-rc.5...HEAD
+[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.4.2-rc.1...HEAD
+[0.4.2-rc.1]: https://github.com/fkr-0/properpcloud/compare/v0.4.1-rc.5...v0.4.2-rc.1
 [0.4.1-rc.5]: https://github.com/fkr-0/properpcloud/compare/v0.4.1-rc.4...v0.4.1-rc.5
 [0.4.1-rc.4]: https://github.com/fkr-0/properpcloud/compare/v0.4.1-rc.3...v0.4.1-rc.4
 [0.4.1-rc.3]: https://github.com/fkr-0/properpcloud/compare/v0.4.1-rc.2...v0.4.1-rc.3

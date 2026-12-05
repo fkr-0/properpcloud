@@ -178,6 +178,7 @@ jobs:
     needs: android
     runs-on: ubuntu-24.04
     env:
+      PCLOUD_CLIENT_ID: ${{ vars.PCLOUD_CLIENT_ID }}
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
     timeout-minutes: 20
 
@@ -226,6 +227,7 @@ jobs:
     needs: android
     runs-on: ubuntu-24.04
     env:
+      PCLOUD_CLIENT_ID: ${{ vars.PCLOUD_CLIENT_ID }}
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
     timeout-minutes: 45
 

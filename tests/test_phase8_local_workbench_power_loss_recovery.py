@@ -72,7 +72,7 @@ class Phase8LocalWorkbenchPowerLossRecoveryTest(unittest.TestCase):
         self.assertIn("syncDurableLocalRecovery(binding)", source)
         self.assertIn("durable.recoverableResults", source)
         self.assertIn("durable.issues", source)
-        self.assertIn('repository.setSetting("source", "demo")', source)
+        self.assertIn('repository.setSetting("source", "none")', source)
         self.assertNotIn("setSetting(\"localRoot", source)
         self.assertNotIn("rollbackFile.absolutePath", source)
 

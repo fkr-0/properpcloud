@@ -185,6 +185,7 @@ product:
         - The client-side token flow never consumes, embeds, exports, or distributes the application client secret.
         - Developer builds may override the bundled public client ID explicitly.
         - Authorize in a trusted provider or system surface.
+        - Linux uses a short-lived loopback-only browser callback with state validation, exact region allowlist, no token logging, and cancellation cleanup.
         - Offer a clearly labelled fallback-only direct-login path implementing pCloud's documented HTTPS username/password token exchange.
         - Require explicit Europe or United States selection and send direct-login credentials to exactly one allowlisted regional host.
         - Clear direct-login password form state before dispatch and never persist, log, export, back up, or restore the password.

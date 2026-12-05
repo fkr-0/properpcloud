@@ -42,7 +42,8 @@ import dev.fkr.properpcloud.core.model.normalizeAudioRootPath
 import dev.fkr.properpcloud.core.model.BackRootProof
 import dev.fkr.properpcloud.core.model.resolveBackBreadcrumbs
 import dev.fkr.properpcloud.core.model.resolveFolderPath
-import dev.fkr.properpcloud.desktop.data.DesktopDemoAudioSource
+import dev.fkr.properpcloud.desktop.auth.DesktopPCloudOAuth
+import dev.fkr.properpcloud.desktop.data.DesktopDisconnectedAudioSource
 import dev.fkr.properpcloud.desktop.data.DesktopLocalFolderAudioSource
 import dev.fkr.properpcloud.desktop.data.SqliteStateRepository
 import dev.fkr.properpcloud.desktop.data.StoredAudioTabs
@@ -98,6 +99,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.update
 import java.awt.Desktop
 import java.io.File
 import java.net.URI
@@ -145,7 +148,8 @@ data class DesktopLocalWorkbenchUiState(
 )
 
 data class DesktopUiState(
-    val sourceName: String = "Demo library",
+    val sourceName: String = "Library",
+    val restoringSession: Boolean = true,
     val connectedToPCloud: Boolean = false,
     val currentFolder: AudioFolder? = null,
     val breadcrumbs: List<AudioFolder> = emptyList(),
@@ -165,7 +169,7 @@ data class DesktopUiState(
     val playback: MpvState = MpvState(),
     val playbackLoading: Boolean = false,
     val sleepTimerEndsAtEpochMillis: Long? = null,
-    val status: String = "Starting…",
+    val status: String = "",
     val busy: Boolean = false,
     val inspection: Map<String, String> = emptyMap(),
     val localWorkbench: DesktopLocalWorkbenchUiState = DesktopLocalWorkbenchUiState(),
@@ -179,7 +183,7 @@ class DesktopController(
     private val localBindingFactory: (File, Boolean) -> DesktopLocalFolderBinding = { file, recursive ->
         DesktopLocalFolderBinding.createSelected(file, recursive)
     },
-    demoSourceFactory: (java.nio.file.Path) -> AudioSource = ::DesktopDemoAudioSource,
+    initialSourceFactory: (java.nio.file.Path) -> AudioSource = { DesktopDisconnectedAudioSource },
     mpvExecutable: String = "mpv",
     mpvExtraArguments: List<String> = emptyList(),
     private val playbackLoadMutex: Mutex = Mutex(),
@@ -189,11 +193,11 @@ class DesktopController(
     private val repository = SqliteStateRepository.openResilient(paths.data.resolve("properpcloud.db"))
     private val vault = SecretServiceVault()
     private val mpv = MpvController(paths.runtime, scope, mpvExecutable, mpvExtraArguments)
-    private val demoSource = demoSourceFactory(paths.cache.resolve("demo-media"))
-    private val sources = linkedMapOf<dev.fkr.properpcloud.core.model.SourceId, AudioSource>(demoSource.id to demoSource)
+    private val initialSource = initialSourceFactory(paths.cache)
+    private val sources = linkedMapOf<dev.fkr.properpcloud.core.model.SourceId, AudioSource>(initialSource.id to initialSource)
     private val folderNavigationRequest = java.util.concurrent.atomic.AtomicLong()
     private val inspectionRequest = java.util.concurrent.atomic.AtomicLong()
-    private var source: AudioSource = demoSource
+    private var source: AudioSource = initialSource
         set(value) {
             if (field !== value) {
                 field = value
@@ -271,8 +275,15 @@ class DesktopController(
             }
         }
         scope.launch {
-            restorePlaybackState()
-            if (source.id.value == "pcloud") loadActiveTabFolder() else loadFolder(source.root.id)
+            try {
+                pCloudRestoreJob?.join()
+                if (source.id.value != "pcloud") {
+                    restorePlaybackState()
+                    if (source !== DesktopDisconnectedAudioSource) loadFolder(source.root.id)
+                }
+            } finally {
+                mutableState.update { it.copy(restoringSession = false) }
+            }
         }
     }
 
@@ -326,17 +337,6 @@ class DesktopController(
             children.filterIsInstance<AudioFolder>().forEach { pending.addLast(it.id) }
         }
         return nodes
-    }
-
-    fun useDemo() {
-        cancelPCloudRestore()
-        detachLocalBinding()
-        scope.launch {
-            source = demoSource
-            repository.setSetting("source", "demo")
-            loadFolder(source.root.id)
-            mutableState.value = mutableState.value.copy(sourceName = source.root.name, status = "Using the deterministic offline demo")
-        }
     }
 
     fun usePCloud() {
@@ -398,8 +398,8 @@ class DesktopController(
         sources[candidate.source.id] = candidate.source
         source = candidate.source
         // The native local root is intentionally session-scoped for now. No private path is
-        // persisted, and restart falls back to the existing demo/provider selection contract.
-        repository.setSetting("source", "demo")
+        // persisted, and restart falls back to the disconnected/provider selection contract.
+        repository.setSetting("source", "none")
         clearLocalReviews()
         projectLocalPreview(candidate, opened.value!!, candidate.status.value)
         syncDurableLocalRecovery(candidate)
@@ -663,37 +663,82 @@ class DesktopController(
         )
     }
 
+    val pCloudOAuthClientId: String = DesktopPCloudOAuth.bundledClientId()
+
+    fun connectPCloudOAuth(clientId: String = pCloudOAuthClientId) {
+        if (mutableState.value.busy || mutableState.value.connectedToPCloud || mutableState.value.restoringSession) return
+        if (!DesktopPCloudOAuth.validClientId(clientId)) {
+            mutableState.update { it.copy(status = "Configure a public pCloud application ID first.") }
+            return
+        }
+        cancelPCloudRestore()
+        pCloudConnectJob?.cancel()
+        val generation = ++pCloudConnectGeneration
+        mutableState.update { it.copy(busy = true, status = "Finish pCloud sign-in in your browser…") }
+        pCloudConnectJob = scope.launch {
+            try {
+                val session = withContext(Dispatchers.IO) { DesktopPCloudOAuth().authorize(clientId) }
+                installPCloudSession(generation, session)
+            } catch (_: TimeoutCancellationException) {
+                updatePCloudConnectState(generation) { it.copy(busy = false, status = "pCloud sign-in timed out. Try again.") }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: java.net.BindException) {
+                updatePCloudConnectState(generation) { it.copy(busy = false, status = "pCloud callback port is in use. Close the other sign-in and retry.") }
+            } catch (_: Exception) {
+                updatePCloudConnectState(generation) { it.copy(busy = false, status = "Could not complete pCloud browser sign-in. Verify the registered callback and retry.") }
+            }
+        }
+    }
+
+    private val sessionInstallLock = Mutex()
+
+    private suspend fun installPCloudSession(generation: Long, session: PCloudSession) {
+        sessionInstallLock.withLock {
+            if (generation != pCloudConnectGeneration || closing.get()) return
+            val serialized = gson.toJson(session).toCharArray()
+            val storageFailure = runCatching { vault.store(PCLOUD_SESSION_KEY, serialized) }.exceptionOrNull()
+            if (storageFailure != null) {
+                updatePCloudConnectState(generation) {
+                    it.copy(busy = false, status = "Secret Service storage failed. Unlock your keyring and try again.")
+                }
+                return
+            }
+            if (generation != pCloudConnectGeneration || closing.get()) {
+                runCatching { vault.clear(PCLOUD_SESSION_KEY) }
+                return
+            }
+            attachPCloud(session)
+            detachLocalBinding()
+            source = sources.getValue(dev.fkr.properpcloud.core.model.SourceId("pcloud"))
+            repository.setSetting("source", "pcloud")
+            updatePCloudConnectState(generation) { it.copy(connectedToPCloud = true) }
+        }
+        restorePlaybackState()
+        loadActiveTabFolder()
+        updatePCloudConnectState(generation) { it.copy(busy = false, connectedToPCloud = true) }
+    }
+
+    fun cancelPCloudLogin() {
+        if (mutableState.value.connectedToPCloud) return
+        pCloudConnectGeneration += 1
+        pCloudConnectJob?.cancel()
+        pCloudConnectJob = null
+        mutableState.update { it.copy(busy = false, status = "") }
+    }
+
     fun connectPCloud(email: String, password: CharArray, region: PCloudAccountRegion) {
+        if (mutableState.value.busy || mutableState.value.connectedToPCloud || mutableState.value.restoringSession) {
+            password.fill('\u0000')
+            return
+        }
         cancelPCloudRestore()
         pCloudConnectJob?.cancel()
         val generation = ++pCloudConnectGeneration
         mutableState.value = mutableState.value.copy(busy = true, status = "Connecting to pCloud ${region.displayName}…")
         pCloudConnectJob = scope.launch {
             when (val result = PCloudDirectLoginClient().signIn(email, password, region)) {
-                is PCloudDirectLoginResult.Connected -> {
-                    if (generation != pCloudConnectGeneration) return@launch
-                    val serialized = gson.toJson(result.session).toCharArray()
-                    val storageFailure = runCatching { vault.store(PCLOUD_SESSION_KEY, serialized) }.exceptionOrNull()
-                    if (storageFailure != null) {
-                        updatePCloudConnectState(generation) {
-                            it.copy(busy = false, status = "Secret Service storage failed: ${storageFailure.message}")
-                        }
-                        return@launch
-                    }
-                    if (generation != pCloudConnectGeneration) {
-                        runCatching { vault.clear(PCLOUD_SESSION_KEY) }
-                        return@launch
-                    }
-                    attachPCloud(result.session)
-                    detachLocalBinding()
-                    source = sources.getValue(result.session.let { dev.fkr.properpcloud.core.model.SourceId("pcloud") })
-                    repository.setSetting("source", "pcloud")
-                    restorePlaybackState()
-                    loadActiveTabFolder()
-                    updatePCloudConnectState(generation) {
-                        it.copy(busy = false, connectedToPCloud = true, status = "Connected to pCloud")
-                    }
-                }
+                is PCloudDirectLoginResult.Connected -> installPCloudSession(generation, result.session)
                 is PCloudDirectLoginResult.ProviderRejected -> updatePCloudConnectState(generation) {
                     it.copy(
                         busy = false,
@@ -705,7 +750,8 @@ class DesktopController(
                             PCloudDirectLoginRejectionReason.PROVIDER_FAILURE ->
                                 "pCloud reported an internal login error (code 5000); try again later"
                             PCloudDirectLoginRejectionReason.UNKNOWN ->
-                                "pCloud rejected sign-in (code ${result.providerCode})"
+                                if (result.providerCode == 1022) "pCloud requires additional authorization (code 1022). Use browser sign-in."
+                                else "pCloud rejected sign-in (code ${result.providerCode})"
                         },
                     )
                 }
@@ -732,10 +778,10 @@ class DesktopController(
         val session = pCloudSession
         pCloudSession = null
         sources.entries.removeIf { it.key.value == "pcloud" }
-        source = demoSource
+        source = initialSource
         val localPersistence = runCatching {
             checkpoint(mutableState.value.playback, force = true)
-            repository.setSetting("source", "demo")
+            repository.setSetting("source", "none")
             repository.setSetting(PCloudSessionRestorePolicy.SETTING_KEY, PCloudSessionRestorePolicy.DISCONNECTED)
         }
         mutableState.value = mutableState.value.copy(
@@ -748,7 +794,7 @@ class DesktopController(
         )
         scope.launch {
             runCatching { mpv.stop() }
-            loadFolder(source.root.id)
+            mutableState.value = mutableState.value.copy(sourceName = "Library", currentFolder = null, breadcrumbs = emptyList(), nodes = emptyList(), progressByNodeId = emptyMap())
             val localClear = withContext(Dispatchers.IO) { runCatching { vault.clear(PCLOUD_SESSION_KEY) } }
             val revocation = session?.let { sessionRevoker.revoke(it) }
             mutableState.value = mutableState.value.copy(
@@ -833,7 +879,7 @@ class DesktopController(
             searchQuery = "",
             searchResults = emptyList(),
             searchBusy = false,
-            status = "Switched to ${next.definition.name}; press play to resume.",
+            status = "",
         )
         persistTabs(tabs)
         repository.saveQueue(next.queue)
@@ -844,7 +890,7 @@ class DesktopController(
                 breadcrumbs = emptyList(),
                 verifiedBackRoot = null,
                 nodes = emptyList(),
-                status = "Connect pCloud to browse ${next.definition.name}.",
+                status = "",
             )
             return@launch
         }
@@ -1253,7 +1299,7 @@ class DesktopController(
                 progressByNodeId = progress,
                 audioTabs = tabs,
                 busy = false,
-                status = "${nodes.size} items in ${folder.name}",
+                status = if (selected === DesktopDisconnectedAudioSource) current.status else "",
             )
             if (selected.id.value == "pcloud") persistTabs(tabs)
             }
@@ -1312,7 +1358,7 @@ class DesktopController(
             .onSuccess {
                 if (!it || !isCurrentPlaybackRequest(requestGeneration, mediaId)) return@onSuccess
                 mutableState.value = mutableState.value.copy(
-                    status = if (play) "Playing ${track.name}" else "Ready to resume ${track.name}",
+                    status = "",
                     playbackLoading = false,
                 )
             }
@@ -1343,7 +1389,7 @@ class DesktopController(
         }
         val track = mutableState.value.queue.current?.track ?: return
         val failedSource = runCatching { sourceFor(track) }.getOrNull()
-        if (failedSource == demoSource || failedSource is DesktopLocalFolderAudioSource) {
+        if (failedSource == initialSource || failedSource is DesktopLocalFolderAudioSource) {
             mutableState.value = mutableState.value.copy(
                 status = if (failedSource is DesktopLocalFolderAudioSource) {
                     "Playback failed. Check the selected local file and mpv; local file handles are not temporary provider links."
@@ -1474,7 +1520,7 @@ class DesktopController(
                         "Saved tab queues are waiting for a disconnected source; their stable references are preserved."
                     restoration.omittedCount > 0 ->
                         "Restored tabs with ${restoration.omittedCount} unavailable item(s) omitted."
-                    else -> "Restored ${restoration.collection.tabs.size} audio tabs."
+                    else -> ""
                 },
             )
             repository.saveQueue(active.queue)
@@ -1828,7 +1874,7 @@ class DesktopController(
         clearLocalReviews()
         localTagRecoveryResults.clear()
         sources.remove(binding.source.id)
-        if (source.id == binding.source.id) source = demoSource
+        if (source.id == binding.source.id) source = initialSource
         if (mutableState.value.queue.entries.any { it.track.sourceId == binding.source.id }) {
             updateQueue(PlaybackQueue(generation = mutableState.value.queue.generation + 1))
             scope.launch { runCatching { mpv.stop() } }
@@ -1946,7 +1992,7 @@ class DesktopController(
                     if (generation != pCloudRestoreGeneration || closing.get()) return@withContext
                     attachPCloud(session)
                     mutableState.value = mutableState.value.copy(connectedToPCloud = true)
-                    if (selectedSource == "pcloud") {
+                    if (selectedSource == "pcloud" || selectedSource == null || selectedSource == "none" || selectedSource == "demo") {
                         source = sources.getValue(dev.fkr.properpcloud.core.model.SourceId("pcloud"))
                         restorePlaybackState()
                         loadActiveTabFolder()
@@ -2030,6 +2076,8 @@ class DesktopController(
     override fun close() {
         if (!closing.compareAndSet(false, true)) return
         cancelPCloudRestore()
+        pCloudConnectGeneration += 1
+        pCloudConnectJob?.cancel()
         synchronized(queueMutationLock) {
             folderQueueRequest.incrementAndGet()
             folderQueueJob?.cancel()

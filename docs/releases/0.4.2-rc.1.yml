@@ -1,0 +1,21 @@
+version: 0.4.2-rc.1
+tag: v0.4.2-rc.1
+status: candidate
+date: 2026-12-05
+base_release: v0.4.1-rc.5
+objective: Desktop OAuth and clean startup, remove personal defaults and redundant hints.
+verification:
+  - make release-check passed 169 host tests and validated 14 specification documents plus release metadata.
+  - Docker-backed core-model, source-pcloud and desktop-app suites passed 216 tests with 3 desktop skips, including a real loopback HTTP callback with synthetic token and negative cases.
+  - Desktop distributable built and its bundled public client ID matched the build input.
+  - Packaged desktop smoke passed with isolated profile, real mpv IPC and SQLite reopen.
+  - Local Flatpak build succeeded; SHA-256 f36afae5409a758f44d236a57932d8a1ec2c5033308f26284363c33ae0bceb27 (104913408 bytes).
+  - Exact-tag CI verification and publication remain required before claiming a published release.
+known_limits:
+  - Local Flatpak installation smoke omitted to preserve the existing user installation; release CI owns fresh-bundle testing.
+  - Android verification remains delegated to release CI.
+  - Historical Git commits and previously published artifacts are unchanged.
+  - Live provider and packaged browser sign-in require registration and qualification of http://127.0.0.1:53683/.
+publication:
+  intended_tag: v0.4.2-rc.1
+  policy: annotated immutable tag, prerelease, never latest stable

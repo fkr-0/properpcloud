@@ -98,21 +98,15 @@ data class AudioTabCollection(
 
 object AudioTabDefaults {
     val definitions: List<AudioTabDefinition> = listOf(
-        AudioTabDefinition(AudioTabId("audiobooks"), "Hörbücher", "hb", "🎧", AudioTabColor.BLUE, PlaybackContentMode.AUDIOBOOK),
-        AudioTabDefinition(AudioTabId("music"), "Musik", "musik", "♫", AudioTabColor.GREEN),
-        AudioTabDefinition(AudioTabId("dj"), "DJ/Auflege", "dj", "◉", AudioTabColor.ORANGE),
-        AudioTabDefinition(AudioTabId("sci-fi"), "Sci-Fi", "hb/Sci-Fi", "✦", AudioTabColor.PURPLE, PlaybackContentMode.AUDIOBOOK),
-        AudioTabDefinition(AudioTabId("crime"), "Krimi", "hb/Krimi", "◆", AudioTabColor.RED, PlaybackContentMode.AUDIOBOOK),
-        AudioTabDefinition(AudioTabId("fantasy"), "Fantasy", "hb/Fantasy", "✧", AudioTabColor.TEAL, PlaybackContentMode.AUDIOBOOK),
+        AudioTabDefinition(AudioTabId("library"), "Library", ""),
     )
 
     fun contentModeFor(id: AudioTabId, rootPath: String): PlaybackContentMode =
-        definitions.firstOrNull { it.id == id }?.contentMode
-            ?: if (normalizeAudioRootPath(rootPath).let { it == "hb" || it.startsWith("hb/") }) {
-                PlaybackContentMode.AUDIOBOOK
-            } else {
-                PlaybackContentMode.MUSIC
-            }
+        if (id.value == "audiobooks" || normalizeAudioRootPath(rootPath).substringBefore('/').equals("Audiobooks", ignoreCase = true)) {
+            PlaybackContentMode.AUDIOBOOK
+        } else {
+            PlaybackContentMode.MUSIC
+        }
 
     fun collection(): AudioTabCollection = AudioTabCollection(
         tabs = definitions.map(::AudioTabSession),
@@ -190,7 +184,7 @@ object AudioTabReducer {
             val normalizedRoot = normalizeAudioRootPath(rootPath)
             it.copy(
                 rootPath = normalizedRoot,
-                contentMode = AudioTabDefaults.contentModeFor(it.id, normalizedRoot),
+                contentMode = it.contentMode,
             )
         }
 

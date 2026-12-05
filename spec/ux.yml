@@ -187,12 +187,7 @@ ux:
         forbidden: create a second Media3 player/session stack for this surface
     tabbed_audio_player:
       defaults:
-        - {name: Hörbücher, root: hb}
-        - {name: Musik, root: musik}
-        - {name: DJ/Auflege, root: dj}
-        - {name: Sci-Fi, root: hb/Sci-Fi}
-        - {name: Krimi, root: hb/Krimi}
-        - {name: Fantasy, root: hb/Fantasy}
+        - {name: Library, root: ""}
       tab_strip:
         presentation: horizontally scrollable named chips with optional icon/color, queue count, and textual loading/playing/paused/stopped state
         actions: [select, add, rename, change_root, reorder, remove]

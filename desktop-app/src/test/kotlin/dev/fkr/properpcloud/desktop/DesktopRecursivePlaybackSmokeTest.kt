@@ -34,7 +34,7 @@ class DesktopRecursivePlaybackSmokeTest {
         assertEquals(3, expected.size)
         val seed = source.list(folders.first { it.name == "Field recordings" }.id)
             .filterIsInstance<AudioTrack>().first()
-        DesktopController(paths = paths, demoSourceFactory = { source },
+        DesktopController(paths = paths, initialSourceFactory = { source },
             mpvExtraArguments = listOf("--ao=null")).use { controller ->
             withTimeout(15_000) {
                 controller.state.first { it.currentFolder?.id == source.root.id && !it.busy }

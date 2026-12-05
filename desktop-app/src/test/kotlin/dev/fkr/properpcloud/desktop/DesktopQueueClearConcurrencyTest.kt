@@ -42,7 +42,7 @@ class DesktopQueueClearConcurrencyTest {
                 gate.lock(owner)
             }
         }
-        DesktopController(paths = paths, demoSourceFactory = { source }, mpvExecutable = fake.toString(),
+        DesktopController(paths = paths, initialSourceFactory = { source }, mpvExecutable = fake.toString(),
             playbackLoadMutex = observed).use { controller ->
             withTimeout(15_000) { controller.state.first { it.currentFolder?.id == source.root.id && !it.busy } }
             controller.play(seed).join()

@@ -3,7 +3,6 @@ package dev.fkr.properpcloud.app.data
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import dev.fkr.properpcloud.core.model.AudioTrack
-import dev.fkr.properpcloud.core.model.AudioTabDefaults
 import dev.fkr.properpcloud.core.model.AudioTabReducer
 import dev.fkr.properpcloud.core.model.AudioTabId
 import dev.fkr.properpcloud.core.model.AudiobookBookId
@@ -45,7 +44,7 @@ class AppPreferencesRepositoryTest {
             parentId = NodeId("folder:44"),
             name = "chapter.m4b",
         )
-        var tabs = AudioTabDefaults.collection()
+        var tabs = testTabCollection()
         tabs = AudioTabReducer.updateActive(tabs) { tab ->
             tab.copy(
                 queue = PlaybackQueue(entries = listOf(QueueEntry(track, track.parentId)), currentIndex = 0),
@@ -230,3 +229,11 @@ class AppPreferencesRepositoryTest {
     private fun fixtureDirectory(): File =
         File(requireNotNull(System.getProperty("properpcloud.projectRoot")), "spec/fixtures/0.1.5")
 }
+
+private fun testTabCollection(): dev.fkr.properpcloud.core.model.AudioTabCollection = dev.fkr.properpcloud.core.model.AudioTabCollection(
+    tabs = listOf(
+        dev.fkr.properpcloud.core.model.AudioTabSession(dev.fkr.properpcloud.core.model.AudioTabDefinition(dev.fkr.properpcloud.core.model.AudioTabId("audiobooks"), "Audiobooks", "Audiobooks", contentMode = dev.fkr.properpcloud.core.model.PlaybackContentMode.AUDIOBOOK)),
+        dev.fkr.properpcloud.core.model.AudioTabSession(dev.fkr.properpcloud.core.model.AudioTabDefinition(dev.fkr.properpcloud.core.model.AudioTabId("music"), "Music", "Music")),
+    ),
+    activeTabId = dev.fkr.properpcloud.core.model.AudioTabId("audiobooks"),
+)

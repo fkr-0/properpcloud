@@ -12,7 +12,6 @@ import dev.fkr.properpcloud.app.playback.PlaybackController
 import dev.fkr.properpcloud.app.playback.PlaybackUiState
 import dev.fkr.properpcloud.core.model.AudioFolder
 import dev.fkr.properpcloud.core.model.AudioSource
-import dev.fkr.properpcloud.core.model.AudioTabDefaults
 import dev.fkr.properpcloud.core.model.AudioTabId
 import dev.fkr.properpcloud.core.model.AudioTabReducer
 import dev.fkr.properpcloud.core.model.AudioTrack
@@ -197,7 +196,7 @@ class MainViewModelTest {
             .filterIsInstance<AudioFolder>()
             .first { it.name == "Numbered tracks" }
         val tracks = source.list(folder.id).filterIsInstance<AudioTrack>().take(2)
-        var tabs = AudioTabDefaults.collection()
+        var tabs = testTabCollection()
         tabs = AudioTabReducer.updateActive(tabs) { tab ->
             tab.copy(queue = PlaybackQueue(entries = listOf(QueueEntry(tracks[0])), currentIndex = 0))
         }
@@ -621,7 +620,7 @@ class MainViewModelTest {
         val book = source.list(audiobookRoot.id).filterIsInstance<AudioFolder>().single()
         val track = source.list(book.id).filterIsInstance<AudioTrack>().first()
         val bookId = AudiobookBookId(track.sourceId, book.id)
-        val tabs = AudioTabReducer.updateActive(AudioTabDefaults.collection()) { tab ->
+        val tabs = AudioTabReducer.updateActive(testTabCollection()) { tab ->
             tab.copy(
                 queue = PlaybackQueue(entries = listOf(QueueEntry(track)), currentIndex = 0),
                 playbackSpeed = 1.35f,
@@ -835,3 +834,11 @@ class MainViewModelTest {
         override fun close() = Unit
     }
 }
+
+private fun testTabCollection(): dev.fkr.properpcloud.core.model.AudioTabCollection = dev.fkr.properpcloud.core.model.AudioTabCollection(
+    tabs = listOf(
+        dev.fkr.properpcloud.core.model.AudioTabSession(dev.fkr.properpcloud.core.model.AudioTabDefinition(dev.fkr.properpcloud.core.model.AudioTabId("audiobooks"), "Audiobooks", "Audiobooks", contentMode = dev.fkr.properpcloud.core.model.PlaybackContentMode.AUDIOBOOK)),
+        dev.fkr.properpcloud.core.model.AudioTabSession(dev.fkr.properpcloud.core.model.AudioTabDefinition(dev.fkr.properpcloud.core.model.AudioTabId("music"), "Music", "Music")),
+    ),
+    activeTabId = dev.fkr.properpcloud.core.model.AudioTabId("audiobooks"),
+)

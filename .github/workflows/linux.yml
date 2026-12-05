@@ -16,6 +16,7 @@ concurrency:
 
 env:
   PROPERPCLOUD_MAVEN_MIRROR: google
+  PCLOUD_CLIENT_ID: ${{ vars.PCLOUD_CLIENT_ID }}
 
 jobs:
   verify:

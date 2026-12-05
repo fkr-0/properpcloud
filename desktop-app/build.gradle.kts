@@ -38,6 +38,19 @@ dependencies {
 
 val appVersion = providers.fileContents(rootProject.layout.projectDirectory.file("VERSION")).asText.get().trim()
 
+val pCloudClientId = providers.gradleProperty("pcloudClientId")
+    .orElse(providers.environmentVariable("PCLOUD_CLIENT_ID")).getOrElse("").trim()
+require(pCloudClientId.length <= 512 && pCloudClientId.all { it.isLetterOrDigit() || it in "-_." }) {
+    "Invalid public pCloud client ID"
+}
+tasks.processResources {
+    val replacements = mapOf("clientId" to pCloudClientId)
+    inputs.property("pcloudClientId", replacements.getValue("clientId"))
+    filesMatching("pcloud-client-id.txt") {
+        expand(replacements)
+    }
+}
+
 compose.desktop {
     application {
         mainClass = "dev.fkr.properpcloud.desktop.MainKt"

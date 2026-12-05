@@ -103,6 +103,7 @@ testing:
         TEST-AUTH-CALLBACK:
           inject: wrong nonce and malformed redirect
           expect: reject and redact callback data
+          desktop: real loopback HTTP callback with synthetic token; reject wrong state, origin, region, and duplicate fields
         TEST-AUTH-LOGOUT:
           expect: local vault deletion blocks future access before remote revocation begins
         TEST-AUTH-REMOTE-REVOKE:

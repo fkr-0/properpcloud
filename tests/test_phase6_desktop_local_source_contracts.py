@@ -86,7 +86,7 @@ class Phase6DesktopLocalSourceContractsTest(unittest.TestCase):
         self.assertNotIn('File(source.capability.rootDirectory, ".properpcloud-stage")', self.binding)
 
     def test_local_root_is_session_scoped_and_flatpak_fails_closed_without_portal(self) -> None:
-        self.assertIn('repository.setSetting("source", "demo")', self.controller)
+        self.assertIn('repository.setSetting("source", "none")', self.controller)
         self.assertIn('environment["FLATPAK_ID"]', self.selector)
         self.assertIn('Path.of("/.flatpak-info")', self.selector)
         self.assertIn("document-portal directory lease", self.selector)

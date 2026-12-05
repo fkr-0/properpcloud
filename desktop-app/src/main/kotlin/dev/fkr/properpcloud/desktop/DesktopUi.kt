@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -101,7 +99,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -184,6 +181,16 @@ fun DesktopApp(
     val backNavigation = navigation ?: localNavigation
     val state by controller.state.collectAsState()
     var accountDialog by remember { mutableStateOf(false) }
+    var startupLoginOffered by remember { mutableStateOf(false) }
+    var loginWasConnected by remember { mutableStateOf(false) }
+    LaunchedEffect(state.restoringSession, state.connectedToPCloud) {
+        if (!state.restoringSession && !startupLoginOffered) {
+            startupLoginOffered = true
+            accountDialog = !state.connectedToPCloud
+        }
+        if (state.connectedToPCloud && !loginWasConnected) accountDialog = false
+        loginWasConnected = state.connectedToPCloud
+    }
     var keyboardHelp by remember {
         mutableStateOf(System.getenv("PROPERPCLOUD_SHOW_KEYBOARD_HELP") == "1")
     }
@@ -206,7 +213,7 @@ fun DesktopApp(
                 exitWarning = false
                 when {
                     keyboardHelp -> keyboardHelp = false
-                    accountDialog -> accountDialog = false
+                    accountDialog -> { controller.cancelPCloudLogin(); accountDialog = false }
                     else -> controller.dismissInspection()
                 }
             }
@@ -305,15 +312,14 @@ fun DesktopApp(
             },
             topBar = {
                 TopAppBar(
-                    title = { Text("properpcloud · ${state.sourceName}", Modifier.semantics { heading() }) },
+                    title = { Text("properpcloud", Modifier.semantics { heading() }) },
                     navigationIcon = {
                         IconButton(onClick = back, modifier = backPointerModifier) {
                             Icon(Icons.Default.KeyboardArrowLeft, "Back (Alt+Left)")
                         }
                     },
                     actions = {
-                        TextButton(onClick = controller::useDemo) { Text("Demo") }
-                        TextButton(onClick = controller::usePCloud) { Text("pCloud") }
+                        TextButton(onClick = { if (state.connectedToPCloud) controller.usePCloud() else accountDialog = true }) { Text("pCloud") }
                         TextButton(onClick = { controller.chooseLocalFolder(recursive = false) }) { Text("Local") }
                         TextButton(onClick = { controller.chooseLocalFolder(recursive = true) }) { Text("Local tree") }
                         IconButton(onClick = { accountDialog = true }) {
@@ -354,12 +360,12 @@ fun DesktopApp(
                     Divider()
                     LocalWorkbenchPane(state.localWorkbench, controller)
                 }
-                Surface(tonalElevation = 2.dp) {
+                if (exitWarning || state.status.isNotBlank()) Surface(tonalElevation = 2.dp) {
                     Text(if (exitWarning) BackNavigation.EXIT_WARNING else state.status, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
-        if (accountDialog) AccountDialog(state, controller, onDismiss = { accountDialog = false })
+        if (accountDialog) AccountDialog(state, controller, onDismiss = { controller.cancelPCloudLogin(); accountDialog = false })
         if (keyboardHelp) KeyboardHelpDialog(onDismiss = { keyboardHelp = false })
     }
 }
@@ -392,7 +398,7 @@ private fun AudioTabStrip(state: DesktopUiState, controller: DesktopController) 
                             buildString {
                                 tab.definition.icon?.takeIf(String::isNotBlank)?.let { append(it).append(' ') }
                                 append(tab.definition.name)
-                                append(" · ").append(playbackLabel)
+                                if (playbackLabel != "stopped") append(" · ").append(playbackLabel)
                                 if (tab.queue.entries.isNotEmpty()) append(" · ${tab.queue.entries.size}")
                             },
                             maxLines = 1,
@@ -471,7 +477,7 @@ private fun AudioTabEditorDialog(
                     root,
                     { root = it },
                     label = { Text("pCloud root path") },
-                    supportingText = { Text("Relative path, for example hb/Sci-Fi") },
+                    supportingText = { Text("Relative path; leave blank for the library root") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -863,7 +869,6 @@ private fun KeyboardHelpDialog(onDismiss: () -> Unit) {
 private fun NavigationPane(state: DesktopUiState, controller: DesktopController, modifier: Modifier) {
     Column(modifier.padding(12.dp)) {
         Text(state.audioTabs.active.definition.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text("Root: ${state.audioTabs.active.definition.rootPath.ifBlank { "/" }}", style = MaterialTheme.typography.labelSmall)
         Spacer(Modifier.height(8.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             itemsIndexed(state.breadcrumbs) { index, folder ->
@@ -934,8 +939,6 @@ private fun LibraryPane(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(state.currentFolder?.name ?: "Library", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-                Text("Double-click to open or play; right-click for queue actions", style = MaterialTheme.typography.bodySmall)
-                if (keyboardFocused) Text("Keyboard focus · Ctrl+↑/↓ select · Enter open/play · F1 help", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
             state.currentFolder?.let { folder ->
                 FilledTonalButton(onClick = { controller.enqueueFolder(folder, recursive = true, QueueOperation.REPLACE) }) {
@@ -1125,8 +1128,10 @@ private fun PlayerBar(state: DesktopUiState, controller: DesktopController) {
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.width(260.dp)) {
-                    Text(current?.taggedTitle ?: current?.filenameStem ?: "Nothing playing", fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text("${tab.definition.name} · ${current?.name ?: "Choose a track"}", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    if (current != null) {
+                        Text(current.taggedTitle ?: current.filenameStem, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        if (current.name != (current.taggedTitle ?: current.filenameStem)) Text(current.name, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    }
                 }
                 IconButton(onClick = controller::previous) { Icon(Icons.Default.SkipPrevious, "Previous") }
                 IconButton(onClick = controller::playPause) { Icon(if (state.playback.paused) Icons.Default.PlayArrow else Icons.Default.Pause, "Play or pause") }
@@ -1194,7 +1199,6 @@ private fun PlayerBar(state: DesktopUiState, controller: DesktopController) {
                         }
                     }
                 }
-                Text("Space play/pause · ←/→ seek · ↑/↓ volume", style = MaterialTheme.typography.labelSmall)
             }
         }
     }
@@ -1212,78 +1216,63 @@ private fun AccountDialog(state: DesktopUiState, controller: DesktopController, 
         )
         return
     }
+    var clientId by remember { mutableStateOf(controller.pCloudOAuthClientId) }
+    var directLogin by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var revealPassword by remember { mutableStateOf(false) }
     var region by remember { mutableStateOf(PCloudAccountRegion.EUROPE) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Connect pCloud") },
+        title = { Text("Sign in to pCloud") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Interim direct sign-in. Credentials go once to the selected regional pCloud HTTPS API; only the returned token is stored in Secret Service.", style = MaterialTheme.typography.bodySmall)
-                Text(
-                    "Google, Apple, or Facebook accounts need a regular pCloud password. Create one through pCloud's Forgot password flow before using direct sign-in.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    "Choose where the account was originally created. A generic login failure does not identify which credential or regional selection was wrong.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PCloudAccountRegion.entries.forEach { candidate ->
-                        OutlinedButton(
-                            onClick = { region = candidate },
-                            enabled = !state.busy && region != candidate,
-                        ) { Text(candidate.displayName) }
+                if (!directLogin) {
+                    if (controller.pCloudOAuthClientId.isBlank()) {
+                        OutlinedTextField(
+                            clientId, { clientId = it }, label = { Text("Public application ID") },
+                            singleLine = true, enabled = !state.busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
-                }
-                OutlinedTextField(
-                    email,
-                    { email = it },
-                    label = { Text("Account email") },
-                    singleLine = true,
-                    enabled = !state.busy,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    password, { password = it }, label = { Text("Password") }, singleLine = true,
-                    visualTransformation = if (revealPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { revealPassword = !revealPassword }) {
-                            Icon(
-                                if (revealPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                if (revealPassword) "Hide password" else "Show password",
-                            )
+                    TextButton(onClick = { directLogin = true }, enabled = !state.busy) { Text("Password sign-in (fallback)") }
+                } else {
+                    Text("Password sign-in may not support additional verification.", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PCloudAccountRegion.entries.forEach { candidate ->
+                            OutlinedButton(onClick = { region = candidate }, enabled = !state.busy && region != candidate) {
+                                Text(candidate.displayName)
+                            }
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !state.busy,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = {
-                        if (!state.busy && email.isNotBlank() && password.isNotEmpty()) {
-                            val secret = password.toCharArray(); password = ""; revealPassword = false
-                            controller.connectPCloud(email, secret, region)
-                        }
-                    }),
-                )
-                if (state.busy || state.status.contains("pCloud", ignoreCase = true)) {
-                    Text(
-                        state.status,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    }
+                    OutlinedTextField(email, { email = it }, label = { Text("Account email") },
+                        singleLine = true, enabled = !state.busy, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(password, { password = it }, label = { Text("Password") },
+                        singleLine = true, enabled = !state.busy,
+                        visualTransformation = if (revealPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { revealPassword = !revealPassword }) {
+                                Icon(if (revealPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    if (revealPassword) "Hide password" else "Show password")
+                            }
+                        }, modifier = Modifier.fillMaxWidth())
+                    TextButton(onClick = { password = ""; revealPassword = false; directLogin = false },
+                        enabled = !state.busy) { Text("Use browser sign-in") }
                 }
+                if (state.status.isNotBlank()) Text(state.status, style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = {
             Button(onClick = {
-                val secret = password.toCharArray(); password = ""; revealPassword = false
-                controller.connectPCloud(email, secret, region)
-            }, enabled = email.isNotBlank() && password.isNotEmpty() && !state.busy) {
-                Text(if (state.busy) "Connecting…" else "Connect")
+                if (directLogin) {
+                    val secret = password.toCharArray()
+                    password = ""
+                    revealPassword = false
+                    controller.connectPCloud(email, secret, region)
+                } else controller.connectPCloudOAuth(clientId.trim())
+            }, enabled = !state.busy && !state.restoringSession &&
+                (if (directLogin) email.isNotBlank() && password.isNotEmpty() else clientId.isNotBlank())) {
+                Text(if (state.busy) "Signing in…" else if (directLogin) "Sign in" else "Sign in with browser")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

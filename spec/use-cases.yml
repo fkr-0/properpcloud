@@ -135,7 +135,7 @@ use_cases:
       flow:
         - app: Select explicit developer override or the release-bundled public application client ID.
         - app: Refuse to launch when neither application identity is available.
-        - app: Create SDK-managed token-flow OAuth request and package-bound trusted redirect.
+        - app: Create token-flow OAuth request with a random state and a platform-specific trusted redirect (Android package URI or Linux registered loopback URI).
         - app: Open provider authorization surface.
         - user: Authenticate and approve at pCloud.
         - source: Return token and regional API location.
@@ -353,14 +353,9 @@ use_cases:
     UC-TABBED-AUDIO-SESSION:
       traces: [REQ-SAVED-ROOTS, REQ-LONGFORM, REQ-QUEUE, REQ-PROGRESS]
       title: Keep independent browser, queue, and resume state in audio tabs
-      trigger: User selects a named content tab such as Hörbücher, Musik, Sci-Fi, Krimi, Fantasy, or DJ/Auflege.
+      trigger: User selects a named content tab.
       defaults:
-        - Hörbücher -> hb
-        - Musik -> musik
-        - DJ/Auflege -> dj
-        - Sci-Fi -> hb/Sci-Fi
-        - Krimi -> hb/Krimi
-        - Fantasy -> hb/Fantasy
+        - Library -> source root
       switch_flow:
         - app: Force a progress checkpoint for the current stable media identity.
         - app: Invalidate pending stream/recovery work and stop the old platform-player load before changing the selected tab.

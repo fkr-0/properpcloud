@@ -368,7 +368,7 @@ private fun AudioTabEditorDialog(
                     value = root,
                     onValueChange = { root = it },
                     label = { Text("pCloud root path") },
-                    supportingText = { Text("Relative path such as hb/Sci-Fi") },
+                    supportingText = { Text("Relative path; leave blank for the library root") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )

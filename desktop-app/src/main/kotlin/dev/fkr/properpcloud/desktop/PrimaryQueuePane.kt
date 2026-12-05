@@ -107,7 +107,6 @@ internal fun DesktopQueueContent(
             TextButton(onClick = actions.reveal, enabled = state.queue.current != null) { Text("Folder") }
         }
         if (keyboardFocused) Text("Keyboard focus · Ctrl+↑/↓ select · Enter play · Alt+↑/↓ move · Delete remove", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-        Text("Long-press and drag to reorder; arrow buttons and Alt+↑/↓ remain available.", style = MaterialTheme.typography.labelSmall)
         val queue = state.queue
         val tab = state.audioTabs.active
         queue.current?.track?.let {
@@ -133,7 +132,6 @@ internal fun DesktopQueueContent(
         if (state.playback.streamFailure || state.playback.unexpectedExit) {
             Text(state.status, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
-        if (queue.entries.isEmpty()) Text("The queue is empty · play or enqueue from the library.")
         Spacer(Modifier.height(8.dp))
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("desktop-queue-list"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             itemsIndexed(state.queue.entries) { index, entry ->

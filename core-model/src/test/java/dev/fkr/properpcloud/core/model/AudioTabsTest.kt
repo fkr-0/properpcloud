@@ -10,24 +10,21 @@ import org.junit.Test
 class AudioTabsTest {
     private val sourceId = SourceId("pcloud")
     private val root = AudioFolder(sourceId, NodeId("folder:0"), null, "pCloud")
-    private val hb = AudioFolder(sourceId, NodeId("folder:1"), root.id, "hb")
-    private val sciFi = AudioFolder(sourceId, NodeId("folder:2"), hb.id, "Sci-Fi")
+    private val hb = AudioFolder(sourceId, NodeId("folder:1"), root.id, "books")
+    private val sciFi = AudioFolder(sourceId, NodeId("folder:2"), hb.id, "Fiction")
 
     @Test
-    fun `defaults expose the requested content tabs with normalized roots`() {
+    fun `fresh profiles have only a neutral library root`() {
         val defaults = AudioTabDefaults.collection()
-
-        assertEquals(
-            listOf("Hörbücher", "Musik", "DJ/Auflege", "Sci-Fi", "Krimi", "Fantasy"),
-            defaults.tabs.map { it.definition.name },
-        )
-        assertEquals("hb/Sci-Fi", defaults.tabs.first { it.definition.id.value == "sci-fi" }.definition.rootPath)
-        assertEquals(AudioTabId("audiobooks"), defaults.activeTabId)
+        assertEquals(1, defaults.tabs.size)
+        assertEquals("Library", defaults.active.definition.name)
+        assertEquals("", defaults.active.definition.rootPath)
+        assertEquals(AudioTabId("library"), defaults.activeTabId)
     }
 
     @Test
     fun `tabs can be reordered without changing the active session`() {
-        val initial = AudioTabDefaults.collection()
+        val initial = testTabCollection()
         val moved = AudioTabReducer.move(initial, AudioTabId("music"), 0)
 
         assertEquals(AudioTabId("music"), moved.tabs.first().definition.id)
@@ -37,7 +34,7 @@ class AudioTabsTest {
 
     @Test
     fun `tab collection has a bounded session count`() {
-        var collection = AudioTabDefaults.collection()
+        var collection = testTabCollection()
         while (collection.tabs.size < MAX_AUDIO_TABS) {
             val index = collection.tabs.size
             collection = AudioTabReducer.add(
@@ -54,7 +51,7 @@ class AudioTabsTest {
     @Test
     fun `switch snapshots position without starting or mutating another tab queue`() {
         val track = AudioTrack(sourceId, NodeId("file:1"), hb.id, "chapter.m4b")
-        val initial = AudioTabDefaults.collection().let { collection ->
+        val initial = testTabCollection().let { collection ->
             AudioTabReducer.updateActive(collection) { tab ->
                 tab.copy(queue = PlaybackQueue(entries = listOf(QueueEntry(track)), currentIndex = 0))
             }
@@ -70,7 +67,7 @@ class AudioTabsTest {
     @Test
     fun `named playlists copy stable queue entries into the active tab`() {
         val track = AudioTrack(sourceId, NodeId("file:1"), hb.id, "chapter.m4b")
-        var collection = AudioTabDefaults.collection()
+        var collection = testTabCollection()
         collection = AudioTabReducer.updateActive(collection) { tab ->
             tab.copy(queue = PlaybackQueue(entries = listOf(QueueEntry(track)), currentIndex = 0))
         }
@@ -91,13 +88,13 @@ class AudioTabsTest {
             ),
         )
 
-        assertEquals(sciFi, source.resolveFolderPath("/hb/Sci-Fi/"))
+        assertEquals(sciFi, source.resolveFolderPath("/books/Fiction/"))
         assertEquals(root, source.resolveFolderPath(""))
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun `tab roots reject traversal`() {
-        normalizeAudioRootPath("hb/../private")
+        normalizeAudioRootPath("books/../private")
     }
 
     @Test
@@ -126,3 +123,11 @@ class AudioTabsTest {
         override suspend fun inspect(nodeId: NodeId) = NodeInspection(emptyMap())
     }
 }
+
+private fun testTabCollection(): dev.fkr.properpcloud.core.model.AudioTabCollection = dev.fkr.properpcloud.core.model.AudioTabCollection(
+    tabs = listOf(
+        dev.fkr.properpcloud.core.model.AudioTabSession(dev.fkr.properpcloud.core.model.AudioTabDefinition(dev.fkr.properpcloud.core.model.AudioTabId("audiobooks"), "Audiobooks", "Audiobooks", contentMode = dev.fkr.properpcloud.core.model.PlaybackContentMode.AUDIOBOOK)),
+        dev.fkr.properpcloud.core.model.AudioTabSession(dev.fkr.properpcloud.core.model.AudioTabDefinition(dev.fkr.properpcloud.core.model.AudioTabId("music"), "Music", "Music")),
+    ),
+    activeTabId = dev.fkr.properpcloud.core.model.AudioTabId("audiobooks"),
+)
