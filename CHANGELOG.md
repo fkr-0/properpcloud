@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Rebuild the Now Playing workspace around a directly visible, fully scrollable queue; provide responsive Android and Linux queue components with current/up-next context, accessible ordering, and confirmed clearing through the existing controller.
+
 ### Fixed
 
 - Limit Google Maven lookups to Android-related groups; add a bounded configuration-only dependency refresh for missing pinned plugin markers and transient repository errors.
