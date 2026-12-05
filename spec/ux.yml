@@ -137,6 +137,15 @@ ux:
           no_audio: [Play folder, Show all files]
           filtered: [Clear filter]
     queue:
+      v0_4_1_primary_workspace:
+        compact: Primary queue destination and embedded queue in Now Playing; no secondary Open Queue action.
+        wide: Persistent complete, scrollable queue pane alongside browsing or player details.
+        authority: Render the active tab's authoritative queue snapshot and dispatch controller commands; no second queue state or playback authority.
+        current_and_next: Show current track and next ordered entry; distinguish shuffle order from a promised next track and handle repeat modes.
+        mutations: [select, move, remove, clear_with_confirmation, save_playlist, load_playlist]
+        access: [touch_drag_handle, accessible_move_actions, desktop_keyboard_shortcuts]
+        states: [empty, building, partial, playback_error, populated]
+        long_lists: Lazy rendering of all entries, including repeated source/node identity; never truncate to a preview.
       header:
         content:
           - item count
@@ -250,7 +259,8 @@ ux:
         - clickable containing folder breadcrumb
         - progress and duration
         - primary transport controls
-        - speed, sleep, bookmark, queue, and more
+        - speed, sleep, bookmark, and more
+        - persistent full queue workspace; stacked on compact screens, side by side on wide screens
       primary_controls:
         compact: [previous_or_back, rewind, play_pause, forward, next]
         configurable:
