@@ -106,6 +106,37 @@ class DesktopFolderQueueTest {
                 String(it.readNBytes(4), Charsets.US_ASCII)
             })
             assertTrue(Files.readString(paths.runtime.resolve("commands.jsonl")).contains("loadfile"))
+
+            val playingQueue = controller.state.value.queue
+            controller.revealContainingFolder().join()
+            assertEquals(listOf(generated.root.id, book.id, nested.id),
+                controller.state.value.breadcrumbs.map { it.id })
+            val nav = DesktopBackNavigation()
+            controller.toggleSearch()
+            controller.inspect(added.first().track).join()
+            assertTrue(controller.state.value.inspection.isNotEmpty())
+            assertEquals(dev.fkr.properpcloud.core.model.BackAction.DismissOverlay,
+                nav.back(controller.state.value, false, 0))
+            controller.dismissInspection()
+            assertTrue(controller.state.value.inspection.isEmpty())
+            assertTrue(controller.state.value.searchExpanded)
+            assertEquals(dev.fkr.properpcloud.core.model.BackAction.CloseSearch,
+                nav.back(controller.state.value, false, 1))
+            controller.toggleSearch()
+            for ((time, parent) in listOf(book, generated.root).withIndex()) {
+                assertEquals(dev.fkr.properpcloud.core.model.BackAction.Parent,
+                    nav.back(controller.state.value, false, time.toLong() + 2))
+                controller.navigateTo(parent).join()
+                assertEquals(parent.id, controller.state.value.currentFolder?.id)
+            }
+            assertEquals(dev.fkr.properpcloud.core.model.BackAction.WarnExit,
+                nav.back(controller.state.value, false, 10))
+            assertEquals(dev.fkr.properpcloud.core.model.BackAction.Exit,
+                nav.back(controller.state.value, false, 11))
+            assertEquals(playingQueue, controller.state.value.queue)
+            controller.clearQueue().join()
+            assertTrue(controller.state.value.queue.entries.isEmpty())
+            assertEquals(playingQueue.generation + 1, controller.state.value.queue.generation)
         }
     }
 }

@@ -43,7 +43,11 @@ ux:
   navigation_model:
     rules:
       - Folder identity, not path text, drives navigation.
-      - Back traverses UI history; breadcrumbs navigate hierarchy directly.
+      - Back dismisses overlays, closes search, restores UI history, then navigates one verified folder parent.
+      - Only a verified active navigation root with no previous screen or folder may arm exit; unknown roots and pending transitions never exit.
+      - First root Back displays 'Pressing back again will exit'; a second Back before 2000 monotonic milliseconds may exit. Timeout, intervening interaction, navigation and lifecycle changes disarm exit.
+      - Visible and system Back share the policy; Linux Alt+Left uses the same policy without redefining native window close.
+      - Breadcrumbs navigate hierarchy directly.
       - Player-to-folder navigation never changes queue or playback.
       - A moved file may update parent destination after source lookup.
       - Search results always show containing path and offer reveal-in-folder.

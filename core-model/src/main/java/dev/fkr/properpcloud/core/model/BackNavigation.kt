@@ -1,5 +1,17 @@
 package dev.fkr.properpcloud.core.model
 
+/** Proof from an actual source ancestry resolution, bound to the active tab boundary. */
+data class BackRootProof(val sourceId: SourceId, val rootId: NodeId, val tabId: AudioTabId, val tabRootPath: String) {
+    fun matches(root: AudioFolder?, tab: AudioTabDefinition): Boolean =
+        root != null && root.sourceId == sourceId && root.id == rootId &&
+            tab.id == tabId && tab.rootPath == tabRootPath
+
+    companion object {
+        fun from(root: AudioFolder, tab: AudioTabDefinition) =
+            BackRootProof(root.sourceId, root.id, tab.id, tab.rootPath)
+    }
+}
+
 /** Host-supplied navigation context. Scope must identify the account/source AND active root/tab. */
 data class BackContext<S>(
     val screen: S,

@@ -58,6 +58,8 @@ import dev.fkr.properpcloud.core.model.TagField
 import dev.fkr.properpcloud.core.model.TrackSortKey
 import dev.fkr.properpcloud.core.model.TrackSortPolicy
 import dev.fkr.properpcloud.core.model.normalizeAudioRootPath
+import dev.fkr.properpcloud.core.model.BackRootProof
+import dev.fkr.properpcloud.core.model.resolveBackBreadcrumbs
 import dev.fkr.properpcloud.core.model.resolveFolderPath
 import dev.fkr.properpcloud.metadata.tags.FolderPlaylistOrder
 import dev.fkr.properpcloud.source.pcloud.PCloudSession
@@ -247,7 +249,7 @@ class MainViewModel(
             _state.value = _state.value.copy(message = "Connect the server library in Settings first.")
             return
         }
-        _state.value = _state.value.copy(sourceKind = SourceKind.SERVER, sourceName = "Server library")
+        _state.value = _state.value.copy(sourceKind = SourceKind.SERVER, sourceName = "Server library", verifiedBackRoot = null)
         viewModelScope.launch {
             container.preferences.updateSource(SourceKind.SERVER)
             openRoot()
@@ -863,21 +865,31 @@ class MainViewModel(
     fun openRoot() {
         val source = container.sources.current.value
         if (source.id != SourceId(SourceKind.PCLOUD.id)) {
-            loadFolder(source.root, replaceHistory = true)
+            loadFolder(source.root)
             return
         }
         val tab = _state.value.audioTabs.active
-        viewModelScope.launch {
-            val target = tab.currentFolderId
-                ?.let { nodeId -> runCatching { source.load(nodeId) as? AudioFolder }.getOrNull() }
-                ?: runCatching { source.resolveFolderPath(tab.definition.rootPath) }.getOrElse { error ->
-                    _state.value = _state.value.copy(
-                        loading = false,
-                        errorMessage = error.sourceUserMessage("Tab root '${tab.definition.rootPath}' is unavailable"),
-                    )
-                    return@launch
+        folderJob?.cancel()
+        _state.value = _state.value.copy(loading = true, verifiedBackRoot = null)
+        folderJob = viewModelScope.launch {
+            val root = runCatching { source.resolveFolderPath(tab.definition.rootPath) }.getOrElse { error ->
+                if (error is CancellationException) throw error
+                if (container.sources.current.value === source && _state.value.audioTabs.active.definition == tab.definition) {
+                    _state.value = _state.value.copy(loading = false, verifiedBackRoot = null,
+                        errorMessage = error.sourceUserMessage("Tab root '${tab.definition.rootPath}' is unavailable"))
                 }
-            loadFolder(target, replaceHistory = true)
+                return@launch
+            }
+            val target = tab.currentFolderId?.let { nodeId ->
+                runCatching {
+                    val candidate = source.load(nodeId) as? AudioFolder ?: return@runCatching null
+                    candidate.takeIf { source.resolveBackBreadcrumbs(it, root.id).first().id == root.id }
+                }.getOrElse { if (it is CancellationException) throw it else null }
+            } ?: root
+            currentCoroutineContext().ensureActive()
+            if (container.sources.current.value === source && _state.value.audioTabs.active.definition == tab.definition) {
+                loadFolder(target)
+            }
         }
     }
 
@@ -910,13 +922,14 @@ class MainViewModel(
         applyActivePlaybackSettings(next)
         restoreSleepTimer(next)
         if (container.sources.select(SourceKind.PCLOUD)) {
-            _state.value = _state.value.copy(sourceKind = SourceKind.PCLOUD, sourceName = "pCloud")
+            _state.value = _state.value.copy(sourceKind = SourceKind.PCLOUD, sourceName = "pCloud", verifiedBackRoot = null)
             viewModelScope.launch { container.preferences.updateSource(SourceKind.PCLOUD) }
             openRoot()
         } else {
             _state.value = _state.value.copy(
                 currentFolder = null,
                 breadcrumbs = emptyList(),
+                verifiedBackRoot = null,
                 nodes = emptyList(),
                 loading = false,
                 errorMessage = "Connect pCloud in Settings to browse ${next.definition.name}.",
@@ -1011,16 +1024,16 @@ class MainViewModel(
         else playbackConnection.setQueue(queue, play = false)
     }
 
-    fun openFolder(folder: AudioFolder) = loadFolder(folder, replaceHistory = false)
+    fun openFolder(folder: AudioFolder) = loadFolder(folder)
 
     fun navigateBreadcrumb(index: Int) {
         val target = _state.value.breadcrumbs.getOrNull(index) ?: return
-        loadFolder(target, replaceHistory = true)
+        loadFolder(target)
     }
 
     fun refresh() {
         val folder = _state.value.currentFolder ?: return
-        loadFolder(folder, replaceHistory = true, refreshing = true)
+        loadFolder(folder, refreshing = true)
     }
 
     fun setSort(key: TrackSortKey) {
@@ -1207,11 +1220,13 @@ class MainViewModel(
     }
 
     fun clearQueue() {
+        folderQueueRequest += 1
+        queueJob?.cancel()
         flushPlaybackProgress()
         val queue = PlaybackQueue(generation = _state.value.queue.generation + 1)
         playbackConnection.clearQueue()
         commitQueue(queue)
-        _state.value = _state.value.copy(message = "Queue cleared")
+        _state.value = _state.value.copy(queueBuilding = false, message = "Queue cleared")
     }
 
     fun openContainingFolder(track: AudioTrack) {
@@ -1238,7 +1253,7 @@ class MainViewModel(
             SourceKind.entries.firstOrNull { it.id == track.sourceId.value }
                 ?.let(container.sources::select)
             _state.value = _state.value.copy(destination = AppDestination.LIBRARY)
-            loadFolder(folder, replaceHistory = true)
+            loadFolder(folder)
         }
     }
 
@@ -1283,7 +1298,7 @@ class MainViewModel(
                 container.preferences.updateSource(kind)
             }
             _state.value = _state.value.copy(destination = AppDestination.LIBRARY)
-            loadFolder(folder, replaceHistory = true)
+            loadFolder(folder)
         }
     }
 
@@ -1581,29 +1596,33 @@ class MainViewModel(
         )
     }
 
-    private fun loadFolder(folder: AudioFolder, replaceHistory: Boolean, refreshing: Boolean = false) {
+    private fun loadFolder(folder: AudioFolder, refreshing: Boolean = false) {
         folderJob?.cancel()
+        val source = container.sources.source(folder.sourceId)
+        val tab = _state.value.audioTabs.active.definition
         _state.value = _state.value.copy(
             loading = !refreshing,
             refreshing = refreshing,
+            verifiedBackRoot = null,
             errorMessage = null,
         )
         folderJob = viewModelScope.launch {
-            val source = container.sources.source(folder.sourceId) ?: container.sources.current.value
             runCatching {
+                check(source != null && container.sources.current.value === source) { "Folder source unavailable" }
+                val preferredRoot = if (source.id == SourceId(SourceKind.PCLOUD.id))
+                    source.resolveFolderPath(tab.rootPath) else source.root
+                val breadcrumbs = source.resolveBackBreadcrumbs(folder, preferredRoot.id)
                 val nodes = FolderQueueBuilder.sortNodes(
                     source.list(folder.id),
                     TrackSortPolicy(listOf(_state.value.sortKey, TrackSortKey.NATURAL_FILENAME)),
                 )
                 val progress = container.preferences.loadProgress(nodes.filterIsInstance<AudioTrack>())
-                val breadcrumbs = if (replaceHistory) buildBreadcrumb(source, folder) else {
-                    val existing = _state.value.breadcrumbs
-                    val currentIndex = existing.indexOfFirst { it.id == folder.id }
-                    if (currentIndex >= 0) existing.take(currentIndex + 1) else existing + folder
-                }
+                currentCoroutineContext().ensureActive()
                 FolderLoadResult(nodes, breadcrumbs, source, progress)
             }.onSuccess { result ->
                 val current = _state.value
+                if (container.sources.current.value !== result.source ||
+                    current.audioTabs.active.definition != tab) return@launch
                 val tabs = if (
                     result.source.id == SourceId(SourceKind.PCLOUD.id) &&
                     current.audioTabs.tabs.any { it.definition.id == current.audioTabs.activeTabId }
@@ -1617,6 +1636,7 @@ class MainViewModel(
                     sourceName = result.source.root.name,
                     currentFolder = folder,
                     breadcrumbs = result.breadcrumbs,
+                    verifiedBackRoot = BackRootProof.from(result.breadcrumbs.first(), tab),
                     nodes = result.nodes,
                     progressByNodeId = result.progress,
                     audioTabs = tabs,
@@ -1627,29 +1647,15 @@ class MainViewModel(
                 scheduleLibrarySearch()
             }.onFailure { error ->
                 if (error is CancellationException) return@onFailure
+                if ((source != null && container.sources.current.value !== source) || _state.value.audioTabs.active.definition != tab) return@onFailure
                 _state.value = _state.value.copy(
                     loading = false,
                     refreshing = false,
+                    verifiedBackRoot = null,
                     errorMessage = error.sourceUserMessage("Could not load folder"),
                 )
             }
         }
-    }
-
-    private suspend fun buildBreadcrumb(
-        source: dev.fkr.properpcloud.core.model.AudioSource,
-        folder: AudioFolder,
-    ): List<AudioFolder> {
-        val reverse = mutableListOf<AudioFolder>()
-        val visited = mutableSetOf<NodeId>()
-        var current: AudioFolder? = folder
-        while (current != null && visited.add(current.id)) {
-            reverse += current
-            val parentId = current.parentId
-            if (current.id == source.root.id || parentId == null) break
-            current = source.load(parentId) as? AudioFolder
-        }
-        return reverse.asReversed()
     }
 
     private fun applyQueue(queue: PlaybackQueue, play: Boolean) {

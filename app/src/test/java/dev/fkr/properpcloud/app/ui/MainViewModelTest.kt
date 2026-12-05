@@ -58,6 +58,50 @@ class MainViewModelTest {
     }
 
     @Test
+    fun revealedDeepFolderBackUsesActualAncestryWithoutQueueMutation() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val playback = FakePlaybackController()
+        val source = GeneratedTestAudioSource(context)
+        val root = source.root
+        val book = source.list(root.id).filterIsInstance<AudioFolder>().first { it.name == "Audiobooks" }
+        val nested = source.list(book.id).filterIsInstance<AudioFolder>().single()
+        val track = source.list(nested.id).filterIsInstance<AudioTrack>().first()
+        val container = AppContainer(context.applicationContext as Application,
+            applicationScope = this, disconnectedSource = source)
+        withViewModel(container, playback) { vm ->
+            fun awaitFolder(id: NodeId) {
+                // Preferences use a real IO dispatcher, outside the virtual test scheduler.
+                for (attempt in 0 until 200) {
+                    advanceUntilIdle()
+                    if (vm.state.value.currentFolder?.id == id && !vm.state.value.loading &&
+                        vm.state.value.verifiedBackRoot != null) return
+                    Thread.sleep(10)
+                }
+                error("Folder publication timed out: ${vm.state.value.currentFolder?.id}, ${vm.state.value.errorMessage}")
+            }
+            awaitFolder(root.id)
+            vm.enqueueTrack(track, QueueOperation.REPLACE)
+            advanceUntilIdle()
+            val queue = vm.state.value.queue
+            val lastPlayback = playback.lastSetQueue
+            vm.openContainingFolder(track)
+            awaitFolder(nested.id)
+            assertEquals(listOf(root.id, book.id, nested.id), vm.state.value.breadcrumbs.map { it.id })
+            val nav = AndroidBackNavigation()
+            for ((time, parent) in listOf(book, root).withIndex()) {
+                assertEquals(dev.fkr.properpcloud.core.model.BackAction.Parent, nav.back(vm.state.value, time.toLong()))
+                vm.navigateBreadcrumb(vm.state.value.breadcrumbs.lastIndex - 1)
+                awaitFolder(parent.id)
+                assertEquals(parent.id, vm.state.value.currentFolder?.id)
+            }
+            assertEquals(dev.fkr.properpcloud.core.model.BackAction.WarnExit, nav.back(vm.state.value, 10))
+            assertEquals(dev.fkr.properpcloud.core.model.BackAction.Exit, nav.back(vm.state.value, 11))
+            assertEquals(queue, vm.state.value.queue)
+            assertEquals(lastPlayback, playback.lastSetQueue)
+        }
+    }
+
+    @Test
     fun folderCommandsResolveSameDescendantsAndPreserveActivePlaybackOnAppend() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val playback = FakePlaybackController()

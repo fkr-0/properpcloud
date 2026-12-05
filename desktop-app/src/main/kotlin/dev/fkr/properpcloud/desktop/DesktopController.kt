@@ -39,6 +39,8 @@ import dev.fkr.properpcloud.core.model.TagField
 import dev.fkr.properpcloud.core.model.TrackSortKey
 import dev.fkr.properpcloud.core.model.TrackSortPolicy
 import dev.fkr.properpcloud.core.model.normalizeAudioRootPath
+import dev.fkr.properpcloud.core.model.BackRootProof
+import dev.fkr.properpcloud.core.model.resolveBackBreadcrumbs
 import dev.fkr.properpcloud.core.model.resolveFolderPath
 import dev.fkr.properpcloud.desktop.data.DesktopDemoAudioSource
 import dev.fkr.properpcloud.desktop.data.DesktopLocalFolderAudioSource
@@ -147,6 +149,7 @@ data class DesktopUiState(
     val connectedToPCloud: Boolean = false,
     val currentFolder: AudioFolder? = null,
     val breadcrumbs: List<AudioFolder> = emptyList(),
+    val verifiedBackRoot: BackRootProof? = null,
     val nodes: List<MediaNode> = emptyList(),
     val searchExpanded: Boolean = false,
     val searchQuery: String = "",
@@ -187,7 +190,17 @@ class DesktopController(
     private val mpv = MpvController(paths.runtime, scope, mpvExecutable, mpvExtraArguments)
     private val demoSource = demoSourceFactory(paths.cache.resolve("demo-media"))
     private val sources = linkedMapOf<dev.fkr.properpcloud.core.model.SourceId, AudioSource>(demoSource.id to demoSource)
+    private val folderNavigationRequest = java.util.concurrent.atomic.AtomicLong()
+    private val inspectionRequest = java.util.concurrent.atomic.AtomicLong()
     private var source: AudioSource = demoSource
+        set(value) {
+            if (field !== value) {
+                field = value
+                folderNavigationRequest.incrementAndGet()
+                inspectionRequest.incrementAndGet()
+                mutableState.value = mutableState.value.copy(verifiedBackRoot = null, inspection = emptyMap())
+            }
+        }
     private val mutableState = MutableStateFlow(
         DesktopUiState(
             searchMatchTypes = decodeDesktopSearchTypes(repository.setting(SqliteStateRepository.SEARCH_MATCH_TYPES_KEY)),
@@ -259,7 +272,7 @@ class DesktopController(
         }
         scope.launch {
             restorePlaybackState()
-            if (source.id.value == "pcloud") loadActiveTabFolder() else loadFolder(source.root.id, resetBreadcrumbs = true)
+            if (source.id.value == "pcloud") loadActiveTabFolder() else loadFolder(source.root.id)
         }
     }
 
@@ -321,7 +334,7 @@ class DesktopController(
         scope.launch {
             source = demoSource
             repository.setSetting("source", "demo")
-            loadFolder(source.root.id, resetBreadcrumbs = true)
+            loadFolder(source.root.id)
             mutableState.value = mutableState.value.copy(sourceName = source.root.name, status = "Using the deterministic offline demo")
         }
     }
@@ -393,7 +406,7 @@ class DesktopController(
         localStatusJob = scope.launch {
             candidate.status.collect { hostStatus -> projectLocalStatus(candidate, hostStatus) }
         }
-        loadFolder(candidate.source.root.id, resetBreadcrumbs = true)
+        loadFolder(candidate.source.root.id)
         mutableState.value = mutableState.value.copy(busy = false, status = localUserMessage(candidate, opened.message))
     }
 
@@ -735,7 +748,7 @@ class DesktopController(
         )
         scope.launch {
             runCatching { mpv.stop() }
-            loadFolder(source.root.id, resetBreadcrumbs = true)
+            loadFolder(source.root.id)
             val localClear = withContext(Dispatchers.IO) { runCatching { vault.clear(PCLOUD_SESSION_KEY) } }
             val revocation = session?.let { sessionRevoker.revoke(it) }
             mutableState.value = mutableState.value.copy(
@@ -829,6 +842,7 @@ class DesktopController(
             mutableState.value = mutableState.value.copy(
                 currentFolder = null,
                 breadcrumbs = emptyList(),
+                verifiedBackRoot = null,
                 nodes = emptyList(),
                 status = "Connect pCloud to browse ${next.definition.name}.",
             )
@@ -950,16 +964,27 @@ class DesktopController(
         mutableState.value = mutableState.value.copy(playbackHistoryRetention = normalized)
     }
 
-    fun navigateTo(folder: AudioFolder) = scope.launch { loadFolder(folder.id, truncateTo = folder.id) }
+    fun navigateTo(folder: AudioFolder) = scope.launch {
+        if (folder.sourceId == source.id) loadFolder(folder.id)
+    }
 
     fun inspect(node: MediaNode) = scope.launch {
+        val request = inspectionRequest.incrementAndGet()
         runCatching { sourceFor(node).inspect(node.id).fields }
-            .onSuccess { mutableState.value = mutableState.value.copy(inspection = it, status = "Inspection: ${node.name}") }
+            .onSuccess {
+                if (request == inspectionRequest.get())
+                    mutableState.value = mutableState.value.copy(inspection = it, status = "Inspection: ${node.name}")
+            }
             .onFailure {
                 mutableState.value = mutableState.value.copy(
                     status = "Inspection failed: ${localSourceMessage(it.message ?: "unavailable")}",
                 )
             }
+    }
+
+    fun dismissInspection() {
+        inspectionRequest.incrementAndGet()
+        mutableState.value = mutableState.value.copy(inspection = emptyMap())
     }
 
     fun enqueue(track: AudioTrack, operation: QueueOperation = QueueOperation.APPEND) = scope.launch {
@@ -1044,6 +1069,29 @@ class DesktopController(
             if (queue.current != null) playCurrent(play = wasPlaying, resumeOverrideMillis = 0)
         }
     }
+    /** Clear once at the queue commit boundary; cancel any in-flight folder scan. */
+    fun clearQueue() = scope.launch {
+        val generation = synchronized(queueMutationLock) {
+            folderQueueRequest.incrementAndGet()
+            val scanning = folderQueueJob?.isActive == true
+            folderQueueJob?.cancel()
+            val before = mutableState.value
+            invalidatePlaybackRequests()
+            val empty = PlaybackQueue(generation = before.queue.generation + 1)
+            updateQueue(empty)
+            mutableState.value = mutableState.value.copy(
+                busy = if (scanning) false else mutableState.value.busy,
+                status = "Queue cleared",
+            )
+            empty.generation
+        }
+        playbackLoadMutex.withLock {
+            val current = mutableState.value
+            if (current.queue.generation == generation && current.queue.entries.isEmpty() && current.playback.running)
+                runCatching { mpv.stop() }.onFailure(::playbackFailure)
+        }
+    }
+
     fun moveQueue(index: Int, delta: Int) = scope.launch { updateQueue(QueueReducer.move(mutableState.value.queue, index, index + delta)) }
     fun playPause() = scope.launch {
         val playback = mutableState.value.playback
@@ -1160,50 +1208,58 @@ class DesktopController(
         val current = mutableState.value.queue.current?.track ?: return@launch
         val sourceForTrack = sourceFor(current)
         source = sourceForTrack
-        loadFolder(current.parentId, resetBreadcrumbs = true)
+        loadFolder(current.parentId)
     }
 
-    private suspend fun loadFolder(folderId: NodeId, resetBreadcrumbs: Boolean = false, truncateTo: NodeId? = null) {
-        mutableState.value = mutableState.value.copy(busy = true)
+    private suspend fun loadFolder(folderId: NodeId) {
+        val request = folderNavigationRequest.incrementAndGet()
+        val selected = source
+        val tab = mutableState.value.audioTabs.active.definition
+        fun currentRequest() = request == folderNavigationRequest.get() &&
+            source === selected && mutableState.value.audioTabs.active.definition == tab
+        mutableState.value = mutableState.value.copy(busy = true, verifiedBackRoot = null)
         runCatching {
-            val folder = source.load(folderId) as AudioFolder
+            val folder = selected.load(folderId) as AudioFolder
+            val preferredRoot = if (selected.id.value == "pcloud") selected.resolveFolderPath(tab.rootPath) else selected.root
+            val breadcrumbs = selected.resolveBackBreadcrumbs(folder, preferredRoot.id)
             val sortKey = mutableState.value.sortKey
             val nodes = FolderQueueBuilder.sortNodes(
-                source.list(folderId),
+                selected.list(folderId),
                 TrackSortPolicy(listOf(sortKey, TrackSortKey.NATURAL_FILENAME)),
             )
             val progress = nodes.filterIsInstance<AudioTrack>().mapNotNull { track ->
                 repository.loadProgress(track.sourceId, track.id)?.let { track.id to it }
             }.toMap()
-            val previous = mutableState.value.breadcrumbs
-            val breadcrumbs = when {
-                resetBreadcrumbs -> listOf(folder)
-                truncateTo != null -> previous.takeWhile { it.id != truncateTo } + folder
-                previous.lastOrNull()?.id == folder.id -> previous
-                else -> previous + folder
-            }
+            currentCoroutineContext().ensureActive()
+            synchronized(queueMutationLock) {
+            if (!currentRequest()) return
             val current = mutableState.value
-            val tabs = if (source.id.value == "pcloud") {
+            val tabs = if (selected.id.value == "pcloud") {
                 AudioTabReducer.updateActive(current.audioTabs) { it.copy(currentFolderId = folder.id) }
             } else {
                 current.audioTabs
             }
             mutableState.value = current.copy(
-                sourceName = source.root.name,
+                sourceName = selected.root.name,
                 connectedToPCloud = sources.keys.any { it.value == "pcloud" },
                 currentFolder = folder,
                 breadcrumbs = breadcrumbs,
+                verifiedBackRoot = BackRootProof.from(breadcrumbs.first(), tab),
                 nodes = nodes,
                 progressByNodeId = progress,
                 audioTabs = tabs,
                 busy = false,
                 status = "${nodes.size} items in ${folder.name}",
             )
-            if (source.id.value == "pcloud") persistTabs(tabs)
+            if (selected.id.value == "pcloud") persistTabs(tabs)
+            }
             scheduleSearch()
         }.onFailure {
+            if (it is CancellationException) throw it
+            if (!currentRequest()) return@onFailure
             mutableState.value = mutableState.value.copy(
                 busy = false,
+                verifiedBackRoot = null,
                 status = "Folder load failed: ${localSourceMessage(it.message ?: "unavailable")}",
             )
         }
@@ -1533,19 +1589,28 @@ class DesktopController(
 
     private suspend fun loadActiveTabFolder() {
         if (source.id.value != "pcloud") return
+        val selected = source
+        val request = folderNavigationRequest.incrementAndGet()
         val tab = mutableState.value.audioTabs.active
-        val root = runCatching { source.resolveFolderPath(tab.definition.rootPath) }.getOrElse {
+        mutableState.value = mutableState.value.copy(busy = true, verifiedBackRoot = null)
+        val root = runCatching { selected.resolveFolderPath(tab.definition.rootPath) }.getOrElse {
+            if (it is CancellationException) throw it
+            if (request != folderNavigationRequest.get() || source !== selected ||
+                mutableState.value.audioTabs.active.definition != tab.definition) return
             mutableState.value = mutableState.value.copy(
                 busy = false,
                 currentFolder = null,
                 breadcrumbs = emptyList(),
+                verifiedBackRoot = null,
                 nodes = emptyList(),
                 status = "Tab root '${tab.definition.rootPath}' is unavailable.",
             )
             return
         }
-        val requested = tab.currentFolderId?.takeIf { folderWithinRoot(source, it, root.id) }
-        loadFolder(requested ?: root.id, resetBreadcrumbs = true)
+        val requested = tab.currentFolderId?.takeIf { folderWithinRoot(selected, it, root.id) }
+        currentCoroutineContext().ensureActive()
+        if (request == folderNavigationRequest.get() && source === selected &&
+            mutableState.value.audioTabs.active.definition == tab.definition) loadFolder(requested ?: root.id)
     }
 
     private suspend fun folderWithinRoot(source: AudioSource, candidateId: NodeId, rootId: NodeId): Boolean {

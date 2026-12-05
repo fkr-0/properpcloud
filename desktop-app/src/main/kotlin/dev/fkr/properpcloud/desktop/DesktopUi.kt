@@ -74,6 +74,15 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.pointer.PointerEventPass
+import dev.fkr.properpcloud.core.model.BackAction
+import dev.fkr.properpcloud.core.model.BackNavigation
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -166,7 +175,13 @@ private fun tagTransitionLabel(transition: FolderTagReviewTransition): String = 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DesktopApp(controller: DesktopController) {
+fun DesktopApp(
+    controller: DesktopController,
+    navigation: DesktopBackNavigation? = null,
+    onExit: () -> Unit = {},
+) {
+    val localNavigation = remember { DesktopBackNavigation() }
+    val backNavigation = navigation ?: localNavigation
     val state by controller.state.collectAsState()
     var accountDialog by remember { mutableStateOf(false) }
     var keyboardHelp by remember {
@@ -175,13 +190,69 @@ fun DesktopApp(controller: DesktopController) {
     var focusTarget by remember { mutableStateOf(DesktopFocusTarget.LIBRARY) }
     var librarySelection by remember { mutableStateOf(0) }
     var queueSelection by remember { mutableStateOf(0) }
+    var warningSerial by remember { mutableStateOf(0) }
+    var exitWarning by remember { mutableStateOf(false) }
+    SideEffect { backNavigation.observe(state, accountDialog || keyboardHelp) }
+    LaunchedEffect(warningSerial) {
+        if (warningSerial != 0) {
+            delay(BackNavigation.EXIT_INTERVAL_MILLIS)
+            exitWarning = false
+        }
+    }
+    val back: () -> Unit = {
+        val current = controller.state.value
+        when (backNavigation.back(current, accountDialog || keyboardHelp, System.nanoTime() / 1_000_000L)) {
+            BackAction.DismissOverlay -> {
+                exitWarning = false
+                when {
+                    keyboardHelp -> keyboardHelp = false
+                    accountDialog -> accountDialog = false
+                    else -> controller.dismissInspection()
+                }
+            }
+            BackAction.CloseSearch -> controller.toggleSearch()
+            BackAction.Parent -> current.breadcrumbs.getOrNull(current.breadcrumbs.lastIndex - 1)
+                ?.let(controller::navigateTo)
+            BackAction.WarnExit -> { exitWarning = true; warningSerial++ }
+            BackAction.Exit -> onExit()
+            BackAction.Stay, is BackAction.ReturnTo -> Unit
+        }
+    }
+    val backPointerModifier = Modifier.pointerInput(backNavigation) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Main)
+                event.changes.filter { !it.previousPressed && it.pressed }.forEach {
+                    backNavigation.markBackPointer(it.id.value, it.uptimeMillis)
+                }
+            }
+        }
+    }
     val dark = SystemColor.window.rgb and 0xff < 128
     val highContrast = System.getenv("PROPERPCLOUD_HIGH_CONTRAST") == "1" ||
         System.getenv("GTK_THEME").orEmpty().contains("HighContrast", ignoreCase = true)
     MaterialTheme(colorScheme = desktopColorScheme(dark, highContrast)) {
         Scaffold(
-            modifier = Modifier.fillMaxSize().onPreviewKeyEvent { event ->
+            modifier = Modifier.fillMaxSize().pointerInput(backNavigation) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Final)
+                        event.changes.filter { !it.previousPressed && it.pressed }.forEach {
+                            backNavigation.pointerDown(it.id.value, it.uptimeMillis)
+                        }
+                    }
+                }
+            }.onPreviewKeyEvent { event ->
+                // Commit only on release: holding Alt+Left cannot count as two backs.
+                if (event.key == Key.DirectionLeft && event.isAltPressed) {
+                    if (event.type == KeyEventType.KeyUp) back()
+                    return@onPreviewKeyEvent true
+                }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (event.key != Key.AltLeft && event.key != Key.AltRight) {
+                    backNavigation.interacted()
+                    exitWarning = false
+                }
                 when (val shortcut = resolveDesktopShortcut(event, focusTarget, accountDialog || keyboardHelp)) {
                     DesktopShortcut.PlayPause -> controller.playPause()
                     DesktopShortcut.Next -> controller.next()
@@ -206,7 +277,7 @@ fun DesktopApp(controller: DesktopController) {
                             }
                             LibraryKeyboardOperation.PLAY_REPLACE -> when (node) {
                                 is AudioTrack -> controller.play(node)
-                                is AudioFolder -> controller.enqueueFolder(node, recursive = false, QueueOperation.REPLACE)
+                                is AudioFolder -> controller.enqueueFolder(node, recursive = true, QueueOperation.REPLACE)
                                 is LibraryFile -> controller.inspect(node)
                             }
                             LibraryKeyboardOperation.INSPECT -> controller.inspect(node)
@@ -235,6 +306,11 @@ fun DesktopApp(controller: DesktopController) {
             topBar = {
                 TopAppBar(
                     title = { Text("properpcloud · ${state.sourceName}", Modifier.semantics { heading() }) },
+                    navigationIcon = {
+                        IconButton(onClick = back, modifier = backPointerModifier) {
+                            Icon(Icons.Default.KeyboardArrowLeft, "Back (Alt+Left)")
+                        }
+                    },
                     actions = {
                         TextButton(onClick = controller::useDemo) { Text("Demo") }
                         TextButton(onClick = controller::usePCloud) { Text("pCloud") }
@@ -264,13 +340,14 @@ fun DesktopApp(controller: DesktopController) {
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                     Divider(Modifier.fillMaxHeight().width(1.dp))
-                    QueuePane(
+                    PrimaryQueuePane(
                         state = state,
                         controller = controller,
                         selectedIndex = queueSelection,
                         keyboardFocused = focusTarget == DesktopFocusTarget.QUEUE,
                         onSelected = { queueSelection = it; focusTarget = DesktopFocusTarget.QUEUE },
                         modifier = Modifier.widthIn(min = 320.dp, max = 440.dp).fillMaxHeight(),
+                        onClear = { controller.clearQueue() },
                     )
                 }
                 if (state.localWorkbench.active) {
@@ -278,7 +355,7 @@ fun DesktopApp(controller: DesktopController) {
                     LocalWorkbenchPane(state.localWorkbench, controller)
                 }
                 Surface(tonalElevation = 2.dp) {
-                    Text(state.status, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), style = MaterialTheme.typography.bodySmall)
+                    Text(if (exitWarning) BackNavigation.EXIT_WARNING else state.status, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -861,7 +938,7 @@ private fun LibraryPane(
                 if (keyboardFocused) Text("Keyboard focus · Ctrl+↑/↓ select · Enter open/play · F1 help", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
             state.currentFolder?.let { folder ->
-                FilledTonalButton(onClick = { controller.enqueueFolder(folder, recursive = false, QueueOperation.REPLACE) }) {
+                FilledTonalButton(onClick = { controller.enqueueFolder(folder, recursive = true, QueueOperation.REPLACE) }) {
                     Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Play folder")
                 }
             }
@@ -1023,130 +1100,6 @@ private fun LibraryPane(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun QueuePane(
-    state: DesktopUiState,
-    controller: DesktopController,
-    selectedIndex: Int,
-    keyboardFocused: Boolean,
-    onSelected: (Int) -> Unit,
-    modifier: Modifier,
-) {
-    var saveDialogOpen by remember { mutableStateOf(false) }
-    var loadMenuOpen by remember { mutableStateOf(false) }
-    Column(modifier.padding(12.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Queue", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
-            TextButton(onClick = { saveDialogOpen = true }, enabled = state.queue.entries.isNotEmpty()) { Text("Save") }
-            Box {
-                TextButton(onClick = { loadMenuOpen = true }, enabled = state.audioTabs.playlists.isNotEmpty()) { Text("Load") }
-                DropdownMenu(expanded = loadMenuOpen, onDismissRequest = { loadMenuOpen = false }) {
-                    state.audioTabs.playlists.forEach { playlist ->
-                        DropdownMenuItem(
-                            text = { Text("${playlist.name} · ${playlist.entries.size}") },
-                            onClick = { loadMenuOpen = false; controller.loadSavedPlaylist(playlist.name) },
-                        )
-                    }
-                }
-            }
-            AssistChip(onClick = controller::revealContainingFolder, label = { Text("Show folder") })
-        }
-        if (keyboardFocused) Text("Keyboard focus · Ctrl+↑/↓ select · Enter play · Alt+↑/↓ move · Delete remove", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-        Text("Long-press and drag to reorder; arrow buttons and Alt+↑/↓ remain available.", style = MaterialTheme.typography.labelSmall)
-        Spacer(Modifier.height(8.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            itemsIndexed(state.queue.entries, key = { _, entry -> entry.track.sourceId.value + entry.track.id.value }) { index, entry ->
-                val keyboardSelected = keyboardFocused && index == selectedIndex
-                val currentTrack = index == state.queue.currentIndex
-                Surface(
-                    tonalElevation = if (currentTrack) 3.dp else 0.dp,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                        .pointerInput(index, state.queue.entries.size) {
-                            var dragY = 0f
-                            detectDragGesturesAfterLongPress(
-                                onDragCancel = { dragY = 0f },
-                                onDragEnd = { dragY = 0f },
-                            ) { _, amount ->
-                                dragY += amount.y
-                                val threshold = 42.dp.toPx()
-                                when {
-                                    dragY > threshold && index < state.queue.entries.lastIndex -> {
-                                        controller.moveQueue(index, 1)
-                                        dragY = 0f
-                                    }
-                                    dragY < -threshold && index > 0 -> {
-                                        controller.moveQueue(index, -1)
-                                        dragY = 0f
-                                    }
-                                }
-                            }
-                        }
-                        .semantics {
-                            selected = keyboardSelected
-                            stateDescription = when {
-                                currentTrack && keyboardSelected -> "Current track and keyboard selected"
-                                currentTrack -> "Current track"
-                                keyboardSelected -> "Keyboard selected"
-                                else -> "Queued track"
-                            }
-                            contentDescription = "Queued track ${entry.track.name}"
-                        }
-                        .clickable { onSelected(index); controller.playIndex(index) },
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .background(if (keyboardFocused && index == selectedIndex) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
-                            .padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (currentTrack) Icon(Icons.Default.PlayArrow, null)
-                        Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
-                            Text(entry.track.name, maxLines = 2, style = MaterialTheme.typography.bodySmall)
-                            if (currentTrack || keyboardSelected) {
-                                Text(
-                                    listOfNotNull(
-                                        "Current".takeIf { currentTrack },
-                                        "Selected".takeIf { keyboardSelected },
-                                    ).joinToString(" · "),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-                        IconButton(onClick = { controller.moveQueue(index, -1) }, enabled = index > 0) { Icon(Icons.Default.ArrowUpward, "Move up") }
-                        IconButton(onClick = { controller.moveQueue(index, 1) }, enabled = index < state.queue.entries.lastIndex) { Icon(Icons.Default.ArrowDownward, "Move down") }
-                        IconButton(onClick = { controller.removeQueue(index) }) { Icon(Icons.Default.Delete, "Remove") }
-                    }
-                }
-            }
-        }
-    }
-    if (saveDialogOpen) {
-        var name by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { saveDialogOpen = false },
-            title = { Text("Save playlist") },
-            text = {
-                OutlinedTextField(
-                    name,
-                    { name = it },
-                    label = { Text("Playlist name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = { saveDialogOpen = false; controller.saveCurrentPlaylist(name) },
-                    enabled = name.isNotBlank(),
-                ) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { saveDialogOpen = false }) { Text("Cancel") } },
-        )
     }
 }
 
