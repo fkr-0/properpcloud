@@ -52,6 +52,56 @@ class ProperpcloudAppTest {
     val compose = createComposeRule()
 
     @Test
+    fun playerVisibleBackReturnsToActualPreviousScreenRatherThanFallback() {
+        val ui = mutableStateOf(samplePlayingState().copy(destination = AppDestination.SETTINGS))
+        val queue = ui.value.queue
+        val playback = ui.value.playback
+        var exits = 0
+        lateinit var dispatcher: androidx.activity.OnBackPressedDispatcher
+        compose.setContent {
+            dispatcher = checkNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            ProperpcloudApp(
+                ui.value,
+                noOpActions().copy(selectDestination = { ui.value = ui.value.copy(destination = it) }),
+                onAuthorizePCloud = {},
+                currentState = { ui.value },
+                onExit = { exits++ },
+            )
+        }
+        compose.runOnIdle {
+            ui.value = ui.value.copy(destination = AppDestination.PLAYER,
+                playerReturnDestination = AppDestination.LIBRARY)
+        }
+        compose.onNodeWithContentDescription("Back to library").performClick()
+        compose.runOnIdle {
+            assertEquals(AppDestination.SETTINGS, ui.value.destination)
+            assertEquals(queue, ui.value.queue)
+            assertEquals(playback, ui.value.playback)
+            assertEquals(0, exits)
+            ui.value = ui.value.copy(destination = AppDestination.PLAYER)
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { dispatcher.onBackPressed() }
+        compose.runOnIdle {
+            assertEquals(AppDestination.SETTINGS, ui.value.destination)
+            assertEquals(queue, ui.value.queue)
+            assertEquals(playback, ui.value.playback)
+            assertEquals(0, exits)
+        }
+    }
+
+    @Test
+    fun explicitQueueDestinationHostsPrimaryQueueWithoutDuplicatePlaylistControls() {
+        compose.setContent {
+            ProperpcloudApp(samplePlayingState().copy(destination = AppDestination.QUEUE),
+                noOpActions(), onAuthorizePCloud = {})
+        }
+        compose.onNodeWithTag("primary-queue-pane").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Playlist actions").assertIsDisplayed()
+        compose.onNodeWithText("Load playlist").assertDoesNotExist()
+    }
+
+    @Test
     fun libraryShowsFolderAndPlayableTrack() {
         compose.setContent {
             ProperpcloudApp(sampleState(), noOpActions(), onAuthorizePCloud = {})

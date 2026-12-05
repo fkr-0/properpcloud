@@ -2,6 +2,8 @@ package dev.fkr.properpcloud.app
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,11 +18,13 @@ import com.pcloud.sdk.AuthorizationResult
 import dev.fkr.properpcloud.app.data.SourceKind
 import dev.fkr.properpcloud.app.playback.PlaybackConnection
 import dev.fkr.properpcloud.app.ui.AppActions
+import dev.fkr.properpcloud.app.ui.AndroidBackNavigation
 import dev.fkr.properpcloud.app.ui.MainViewModel
 import dev.fkr.properpcloud.app.ui.ProperpcloudApp
 import dev.fkr.properpcloud.source.pcloud.PCloudSession
 
 class MainActivity : ComponentActivity() {
+    private val backNavigation = AndroidBackNavigation()
     private val viewModel: MainViewModel by viewModels {
         val app = application as ProperpcloudApplication
         MainViewModel.Factory(application, app.container, app.container.playback)
@@ -147,8 +151,24 @@ class MainActivity : ComponentActivity() {
                     setSleepTimer = viewModel::setSleepTimer,
                 ),
                 onAuthorizePCloud = ::launchAuthorization,
+                navigation = backNavigation,
+                currentState = { viewModel.state.value },
+                onExit = { finish() },
+                onExitWarning = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
             )
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode != KeyEvent.KEYCODE_BACK) {
+            backNavigation.interacted()
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onPause() {
+        backNavigation.interacted()
+        super.onPause()
     }
 
     override fun onStop() {

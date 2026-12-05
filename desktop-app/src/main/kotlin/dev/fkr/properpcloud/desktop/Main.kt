@@ -43,6 +43,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import java.awt.SystemTray
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
 import java.nio.file.Files
 import kotlin.system.exitProcess
 
@@ -196,6 +198,7 @@ private fun runMprisSmoke() = runBlocking {
 
 private fun launchDesktop() = application {
     val controller = remember { DesktopController() }
+    val backNavigation = remember { DesktopBackNavigation() }
     val uiState by controller.state.collectAsState()
     val windowState = rememberWindowState(width = 1280.dp, height = 820.dp)
     val traySupported = remember { SystemTray.isSupported() }
@@ -258,6 +261,7 @@ private fun launchDesktop() = application {
     if (windowVisible) {
         Window(
             onCloseRequest = {
+                backNavigation.interacted()
                 if (traySupported) {
                     windowVisible = false
                 } else {
@@ -268,7 +272,22 @@ private fun launchDesktop() = application {
             title = "properpcloud",
             state = windowState,
         ) {
-            DesktopApp(controller)
+            DisposableEffect(window) {
+                val listener = object : WindowAdapter() {
+                    override fun windowLostFocus(event: WindowEvent) {
+                        backNavigation.interacted()
+                    }
+                }
+                window.addWindowFocusListener(listener)
+                onDispose {
+                    window.removeWindowFocusListener(listener)
+                    backNavigation.interacted()
+                }
+            }
+            DesktopApp(controller, backNavigation, onExit = {
+                controller.close()
+                exitApplication()
+            })
         }
     }
 }

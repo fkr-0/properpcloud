@@ -6,6 +6,7 @@ import dev.fkr.properpcloud.app.playback.PlaybackUiState
 import dev.fkr.properpcloud.core.model.AudioTabCollection
 import dev.fkr.properpcloud.core.model.AudioTabDefaults
 import dev.fkr.properpcloud.core.model.AudioFolder
+import dev.fkr.properpcloud.core.model.BackRootProof
 import dev.fkr.properpcloud.core.model.AudioTrack
 import dev.fkr.properpcloud.core.model.MediaNode
 import dev.fkr.properpcloud.core.model.NodeId
@@ -49,6 +50,7 @@ data class AppUiState(
     val clientId: String = "",
     val currentFolder: AudioFolder? = null,
     val breadcrumbs: List<AudioFolder> = emptyList(),
+    val verifiedBackRoot: BackRootProof? = null,
     val directoryBookmarks: List<DirectoryBookmark> = emptyList(),
     val nodes: List<MediaNode> = emptyList(),
     val loading: Boolean = true,

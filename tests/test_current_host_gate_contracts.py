@@ -27,7 +27,11 @@ class CurrentHostGateContractsTest(unittest.TestCase):
         self.assertIn("normalized_mean_luminance", script)
         self.assertIn("stateDescription", ui)
         self.assertIn('Text("Selected"', ui)
-        self.assertIn('"Current".takeIf', ui)
+        queue = (ROOT / "desktop-app" / "src" / "main" / "kotlin" / "dev" / "fkr" / "properpcloud" / "desktop" / "PrimaryQueuePane.kt").read_text(encoding="utf-8")
+        self.assertIn("PrimaryQueuePane(", ui)
+        self.assertIn("stateDescription", queue)
+        self.assertIn('"Current".takeIf', queue)
+        self.assertIn('"Selected".takeIf', queue)
         self.assertEqual(0, subprocess.run(["bash", "-n", str(ROOT / "scripts" / "desktop-accessibility-audit.sh")]).returncode)
 
     def test_logind_sleep_policy_and_flatpak_permission_remain_explicit(self) -> None:

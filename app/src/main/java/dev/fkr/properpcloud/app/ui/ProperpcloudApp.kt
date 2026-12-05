@@ -1,6 +1,12 @@
 package dev.fkr.properpcloud.app.ui
 
 import androidx.activity.compose.BackHandler
+import android.os.SystemClock
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.input.pointer.PointerEventPass
+import dev.fkr.properpcloud.core.model.BackAction
+import dev.fkr.properpcloud.core.model.BackNavigation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -128,11 +134,42 @@ fun ProperpcloudApp(
     state: AppUiState,
     actions: AppActions,
     onAuthorizePCloud: (String) -> Unit,
+    navigation: AndroidBackNavigation? = null,
+    currentState: (() -> AppUiState)? = null,
+    onExit: () -> Unit = {},
+    onExitWarning: (String) -> Unit = {},
 ) {
-    BackHandler(
-        enabled = state.destination == AppDestination.LIBRARY && state.breadcrumbs.size > 1,
-    ) {
-        actions.navigateBreadcrumb(state.breadcrumbs.lastIndex - 1)
+    val localNavigation = remember { AndroidBackNavigation() }
+    val backNavigation = navigation ?: localNavigation
+    SideEffect { backNavigation.observe(state) }
+    val back: () -> Unit = {
+        val current = currentState?.invoke() ?: state
+        when (val action = backNavigation.back(current, SystemClock.elapsedRealtime())) {
+            BackAction.DismissOverlay -> actions.closeInspection()
+            BackAction.CloseSearch -> actions.toggleLibrarySearch()
+            is BackAction.ReturnTo -> {
+                if (current.destination == AppDestination.METADATA) actions.closeMetadataEditor()
+                if (current.destination != AppDestination.METADATA ||
+                    current.metadataReturnDestination != action.screen
+                ) actions.selectDestination(action.screen)
+            }
+            BackAction.Parent -> actions.navigateBreadcrumb(current.breadcrumbs.lastIndex - 1)
+            BackAction.WarnExit -> onExitWarning(BackNavigation.EXIT_WARNING)
+            BackAction.Exit -> onExit()
+            BackAction.Stay -> Unit
+        }
+    }
+    BackHandler { back() }
+    val routedActions = actions.copy(navigateBack = back, closeMetadataEditor = back)
+    val rootBackModifier = Modifier.pointerInput(backNavigation) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Main)
+                event.changes.filter { !it.previousPressed && it.pressed }.forEach {
+                    backNavigation.markBackPointer(it.id.value, it.uptimeMillis)
+                }
+            }
+        }
     }
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(state.message) {
@@ -143,7 +180,16 @@ fun ProperpcloudApp(
     }
 
     ProperpcloudTheme {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize().pointerInput(backNavigation) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Final)
+                    event.changes.filter { !it.previousPressed && it.pressed }.forEach {
+                        backNavigation.pointerDown(it.id.value, it.uptimeMillis)
+                    }
+                }
+            }
+        }) {
             val expanded = maxWidth >= 840.dp
             Row(Modifier.fillMaxSize()) {
                 if (expanded) {
@@ -173,12 +219,15 @@ fun ProperpcloudApp(
                             .padding(padding),
                     ) {
                         when (state.destination) {
-                            AppDestination.LIBRARY -> LibraryScreen(state, actions, expanded)
-                            AppDestination.PLAYER -> NowPlayingScreen(state, actions)
-                            AppDestination.PLAYERS -> PlayersScreen(state, actions)
-                            AppDestination.QUEUE -> QueueScreen(state, actions)
-                            AppDestination.METADATA -> MetadataEditorScreen(state, actions)
-                            AppDestination.SETTINGS -> SettingsScreen(state, actions, onAuthorizePCloud)
+                            AppDestination.LIBRARY -> LibraryScreen(state, routedActions, expanded, rootBackModifier)
+                            AppDestination.PLAYER -> NowPlayingScreen(state, routedActions, onBack = back)
+                            AppDestination.PLAYERS -> Column {
+                                IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                                PlayersScreen(state, routedActions)
+                            }
+                            AppDestination.QUEUE -> QueueScreen(state, routedActions)
+                            AppDestination.METADATA -> MetadataEditorScreen(state, routedActions)
+                            AppDestination.SETTINGS -> SettingsScreen(state, routedActions, onAuthorizePCloud)
                         }
                     }
                 }
@@ -210,68 +259,6 @@ private fun DirectoryBookmarks(bookmarks: List<DirectoryBookmark>, actions: AppA
                 leadingIcon = { Icon(Icons.Default.Bookmark, contentDescription = null, Modifier.size(18.dp)) },
             )
         }
-    }
-}
-
-@Composable
-private fun SavedPlaylistBar(state: AppUiState, actions: AppActions) {
-    var saveDialogOpen by remember { mutableStateOf(false) }
-    var loadMenuOpen by remember { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        OutlinedButton(
-            onClick = { saveDialogOpen = true },
-            enabled = state.queue.entries.isNotEmpty(),
-            modifier = Modifier.weight(1f),
-        ) { Text("Save playlist") }
-        Box(Modifier.weight(1f)) {
-            OutlinedButton(
-                onClick = { loadMenuOpen = true },
-                enabled = state.audioTabs.playlists.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Load playlist") }
-            DropdownMenu(expanded = loadMenuOpen, onDismissRequest = { loadMenuOpen = false }) {
-                state.audioTabs.playlists.forEach { playlist ->
-                    DropdownMenuItem(
-                        text = { Text("${playlist.name} · ${playlist.entries.size}") },
-                        onClick = {
-                            loadMenuOpen = false
-                            actions.loadSavedPlaylist(playlist.name)
-                        },
-                    )
-                }
-            }
-        }
-    }
-    if (saveDialogOpen) {
-        var name by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { saveDialogOpen = false },
-            title = { Text("Save playlist") },
-            text = {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Playlist name") },
-                    singleLine = true,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = name.isNotBlank(),
-                    onClick = {
-                        saveDialogOpen = false
-                        actions.saveCurrentPlaylist(name)
-                    },
-                ) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { saveDialogOpen = false }) { Text("Cancel") }
-            },
-        )
     }
 }
 
@@ -527,9 +514,16 @@ private fun MetadataSelectionBar(state: AppUiState, actions: AppActions) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LibraryScreen(state: AppUiState, actions: AppActions, expanded: Boolean) {
+private fun LibraryScreen(state: AppUiState, actions: AppActions, expanded: Boolean, backModifier: Modifier) {
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
+            navigationIcon = {
+                actions.navigateBack?.let { back ->
+                    IconButton(onClick = back, modifier = backModifier) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                    }
+                }
+            },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BadgerCloudMark(size = 38.dp)
@@ -983,105 +977,13 @@ private fun QueueScreen(state: AppUiState, actions: AppActions) {
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("Queue") },
-            actions = {
-                if (state.queue.entries.isNotEmpty()) {
-                    IconButton(onClick = actions.clearQueue) {
-                        Icon(Icons.Default.Delete, contentDescription = "Clear queue")
-                    }
+            navigationIcon = {
+                actions.navigateBack?.let { back ->
+                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 }
             },
         )
-        NowPlayingCard(state, actions)
-        SavedPlaylistBar(state, actions)
-        state.queueBuildReport?.takeIf { it.isPartial }?.let { report ->
-            Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    "Partial queue: ${report.omissions.size} folder(s) could not be read.",
-                    Modifier.padding(12.dp),
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
-            }
-        }
-        if (state.queue.entries.isEmpty()) {
-            Column(
-                Modifier.fillMaxSize().padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(16.dp))
-                Text("The queue is empty", style = MaterialTheme.typography.headlineSmall)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Play a track or folder from the library to start building your queue.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(16.dp))
-                Button(onClick = { actions.selectDestination(AppDestination.LIBRARY) }) {
-                    Icon(Icons.Default.LibraryMusic, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Browse library")
-                }
-            }
-        } else {
-            LazyColumn(Modifier.fillMaxSize().testTag("queue-list")) {
-                items(state.queue.entries.withIndex().toList(), key = { it.value.track.id.value }) { indexed ->
-                    QueueRow(indexed.index, indexed.value.track, state, actions, compact = false)
-                    HorizontalDivider(Modifier.padding(start = 64.dp))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NowPlayingCard(state: AppUiState, actions: AppActions) {
-    val current = state.queue.current?.track ?: return
-    Card(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BadgerCloudMark(size = 52.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(state.playback.title.ifBlank { current.taggedTitle ?: current.filenameStem }, style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        current.name,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                    )
-                    TextButton(onClick = { actions.openContainingFolder(current) }) {
-                        Icon(Icons.Default.Folder, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Open containing folder")
-                    }
-                }
-            }
-            val duration = state.playback.durationMillis.takeIf { it > 0 } ?: current.durationMillis ?: 0
-            val progress = if (duration > 0) state.playback.positionMillis.toFloat() / duration else 0f
-            LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatDuration(state.playback.positionMillis), style = MaterialTheme.typography.labelSmall)
-                Text(formatDuration(duration), style = MaterialTheme.typography.labelSmall)
-            }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = actions.skipPrevious) { Icon(Icons.Default.SkipPrevious, "Previous") }
-                IconButton(onClick = { actions.seekBy(-30_000) }) { Icon(Icons.Default.FastRewind, "Rewind 30 seconds") }
-                FilledIconButton(onClick = actions.playPause, Modifier.size(58.dp)) {
-                    Icon(if (state.playback.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, if (state.playback.isPlaying) "Pause" else "Play")
-                }
-                IconButton(onClick = { actions.seekBy(30_000) }) { Icon(Icons.Default.FastForward, "Forward 30 seconds") }
-                IconButton(onClick = actions.skipNext) { Icon(Icons.Default.SkipNext, "Next") }
-            }
-        }
+        PrimaryQueuePane(state, actions, Modifier.weight(1f))
     }
 }
 
@@ -1189,7 +1091,13 @@ private fun QueueRow(index: Int, track: AudioTrack, state: AppUiState, actions: 
 @Composable
 private fun SettingsScreen(state: AppUiState, actions: AppActions, onAuthorizePCloud: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize().testTag("settings-screen")) {
-        item { TopAppBar(title = { Text("Settings") }) }
+        item {
+            TopAppBar(title = { Text("Settings") }, navigationIcon = {
+                actions.navigateBack?.let { back ->
+                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                }
+            })
+        }
         item {
             SettingsSection("Source") {
                 Text(
@@ -1678,4 +1586,5 @@ data class AppActions(
     val toggleShuffle: () -> Unit,
     val cycleRepeatMode: () -> Unit,
     val setSleepTimer: (Int?) -> Unit,
+    val navigateBack: (() -> Unit)? = null,
 )

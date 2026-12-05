@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Use a shared Back policy with verified folder ancestry and a two-second guarded root exit. Route player Back through actual screen history, integrate the primary queue panes and dismiss the Linux inspector before navigating folders.
+
 - Limit Google Maven lookups to Android-related groups; add a bounded configuration-only dependency refresh for missing pinned plugin markers and transient repository errors.
 - Isolate exact CI dependency caches by workflow and toolchain inputs, and disable configuration-cache warning mode during full CI and signed APK assembly.
 - Repair the Flatpak release smoke invocation to use mandatory audio-only mpv flags, an exact optional null audio sink, and host-visible temporary media and IPC paths; retain strict argument rejection and verify playback advancement.
