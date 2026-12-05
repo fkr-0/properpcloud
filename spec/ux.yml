@@ -147,6 +147,7 @@ ux:
         authority: Render the active tab's authoritative queue snapshot and dispatch controller commands; no second queue state or playback authority.
         current_and_next: Show current track and next ordered entry; distinguish shuffle order from a promised next track and handle repeat modes.
         mutations: [select, move, remove, clear_with_confirmation, save_playlist, load_playlist]
+        clear_ordering: Serialize queue clear against playback loads; stop prior media before releasing the load gate even if a subsequent append changes the queue.
         access: [touch_drag_handle, accessible_move_actions, desktop_keyboard_shortcuts]
         states: [empty, building, partial, playback_error, populated]
         long_lists: Lazy rendering of all entries, including repeated source/node identity; never truncate to a preview.

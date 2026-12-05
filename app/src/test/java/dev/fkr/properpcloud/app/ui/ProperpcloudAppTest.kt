@@ -139,7 +139,7 @@ class ProperpcloudAppTest {
     }
 
     @Test
-    fun queuePreviewHasProminentOpenActionAndBookmarksAreActionable() {
+    fun compactLibraryUsesPrimaryQueueDestinationAndBookmarksAreActionable() {
         val state = samplePlayingState().copy(
             directoryBookmarks = listOf(DirectoryBookmark(SourceId("pcloud"), NodeId("folder"), "Dub crates")),
         )
@@ -158,7 +158,8 @@ class ProperpcloudAppTest {
 
         compose.onNodeWithText("Dub crates").performClick()
         assertEquals(state.directoryBookmarks.single(), opened)
-        compose.onNodeWithTag("open-queue").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("open-queue").assertDoesNotExist()
+        compose.onNodeWithText("Queue").performClick()
         compose.waitForIdle()
         assertEquals(AppDestination.QUEUE, destination)
     }
@@ -685,6 +686,25 @@ class ProperpcloudAppTest {
         compose.onNodeWithText("Back skip · 15s").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Forward skip · 30s").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Shuffle").assertDoesNotExist()
+    }
+
+    @Test
+    @org.robolectric.annotation.Config(qualifiers = "w900dp-h700dp")
+    fun wideLibraryShowsCompletePrimaryQueueWithoutOpeningAnotherScreen() {
+        val state = samplePlayingState()
+        val track = requireNotNull(state.queue.current).track
+        val entries = List(20) { index ->
+            QueueEntry(track.copy(id = NodeId("wide-$index"), name = "Wide $index.wav"))
+        }
+        compose.setContent {
+            ProperpcloudApp(state.copy(queue = PlaybackQueue(entries = entries, currentIndex = 0)),
+                noOpActions(), onAuthorizePCloud = {})
+        }
+        compose.onNodeWithTag("primary-queue-pane").assertIsDisplayed()
+        compose.onNodeWithTag("open-queue").assertDoesNotExist()
+        compose.onNodeWithTag("primary-queue-list")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("primary-queue-item-15"))
+        compose.onNodeWithTag("primary-queue-item-15").assertIsDisplayed()
     }
 
     private fun sampleState(): AppUiState {

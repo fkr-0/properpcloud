@@ -9,7 +9,6 @@ import dev.fkr.properpcloud.core.model.BackAction
 import dev.fkr.properpcloud.core.model.BackNavigation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,8 +30,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
@@ -569,16 +566,13 @@ private fun LibraryScreen(state: AppUiState, actions: AppActions, expanded: Bool
             }
         }
         Breadcrumbs(state, actions)
-        if (expanded && state.directoryBookmarks.isNotEmpty()) {
+        if (state.directoryBookmarks.isNotEmpty()) {
             DirectoryBookmarks(state.directoryBookmarks, actions)
-        }
-        if (!expanded && (state.queue.entries.isNotEmpty() || state.directoryBookmarks.isNotEmpty())) {
-            CompactLibraryShortcuts(state, actions)
         }
         if (expanded) {
             Row(Modifier.fillMaxSize()) {
                 FolderContent(state, actions, Modifier.weight(1.2f))
-                VerticalQueuePreview(state, actions, Modifier.weight(1f))
+                PrimaryQueuePane(state, actions, Modifier.weight(1f))
             }
         } else {
             FolderContent(state, actions, Modifier.fillMaxSize())
@@ -635,50 +629,6 @@ private fun Breadcrumbs(state: AppUiState, actions: AppActions) {
                 onClick = { actions.navigateBreadcrumb(index) },
                 label = { Text(folder.name, maxLines = 1) },
                 leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, Modifier.size(18.dp)) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun CompactLibraryShortcuts(state: AppUiState, actions: AppActions) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (state.queue.entries.isNotEmpty()) {
-            AssistChip(
-                onClick = { actions.selectDestination(AppDestination.QUEUE) },
-                label = {
-                    Text(
-                        "Queue · ${state.queue.entries.size}",
-                        maxLines = 1,
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        Icons.AutoMirrored.Filled.QueueMusic,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
-                modifier = Modifier.testTag("open-queue"),
-            )
-        }
-        state.directoryBookmarks.forEach { bookmark ->
-            AssistChip(
-                onClick = { actions.openDirectoryBookmark(bookmark) },
-                label = { Text(bookmark.name, maxLines = 1) },
-                leadingIcon = {
-                    Icon(
-                        Icons.Default.Bookmark,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
             )
         }
     }
@@ -939,38 +889,6 @@ private fun MediaNodeRow(node: MediaNode, state: AppUiState, actions: AppActions
     )
 }
 
-@Composable
-private fun VerticalQueuePreview(state: AppUiState, actions: AppActions, modifier: Modifier) {
-    Column(
-        modifier.fillMaxHeight().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                "Queue · ${state.queue.entries.size}",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f),
-            )
-            Button(
-                onClick = { actions.selectDestination(AppDestination.QUEUE) },
-                modifier = Modifier.testTag("open-queue"),
-            ) { Text("Open queue") }
-        }
-        if (state.queue.entries.isEmpty()) {
-            Text("Play a track or folder to build the queue.", Modifier.padding(16.dp))
-        } else {
-            LazyColumn {
-                items(state.queue.entries.take(12).withIndex().toList(), key = { it.value.track.id.value }) { indexed ->
-                    QueueRow(indexed.index, indexed.value.track, state, actions, compact = true)
-                }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QueueScreen(state: AppUiState, actions: AppActions) {
@@ -985,106 +903,6 @@ private fun QueueScreen(state: AppUiState, actions: AppActions) {
         )
         PrimaryQueuePane(state, actions, Modifier.weight(1f))
     }
-}
-
-@Composable
-private fun QueueRow(index: Int, track: AudioTrack, state: AppUiState, actions: AppActions, compact: Boolean) {
-    val current = index == state.queue.currentIndex
-    var menuOpen by remember(track.id) { mutableStateOf(false) }
-    ListItem(
-        modifier = Modifier
-            .fillMaxWidth()
-            .pointerInput(index, state.queue.entries.size) {
-                var dragY = 0f
-                detectDragGesturesAfterLongPress(
-                    onDragCancel = { dragY = 0f },
-                    onDragEnd = { dragY = 0f },
-                ) { _, amount ->
-                    dragY += amount.y
-                    val threshold = 48.dp.toPx()
-                    when {
-                        dragY > threshold && index < state.queue.entries.lastIndex -> {
-                            actions.moveQueueItem(index, index + 1)
-                            dragY = 0f
-                        }
-                        dragY < -threshold && index > 0 -> {
-                            actions.moveQueueItem(index, index - 1)
-                            dragY = 0f
-                        }
-                    }
-                }
-            }
-            .clickable { actions.selectQueueItem(index) }
-            .semantics { contentDescription = "Queue item ${index + 1} of ${state.queue.entries.size}: ${track.name}" }
-            .testTag("queue-item-$index"),
-        headlineContent = { Text(track.taggedTitle ?: track.filenameStem, maxLines = if (compact) 1 else 2) },
-        supportingContent = { Text(track.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingContent = {
-            if (current) Icon(Icons.Default.CheckCircle, "Currently playing", tint = MaterialTheme.colorScheme.primary)
-            else Text("${index + 1}", style = MaterialTheme.typography.labelLarge)
-        },
-        trailingContent = {
-            if (!compact) {
-                Box {
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "Queue actions for ${track.name}")
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Move up") },
-                            leadingIcon = { Icon(Icons.Default.ArrowUpward, null) },
-                            enabled = index > 0,
-                            onClick = {
-                                menuOpen = false
-                                actions.moveQueueItem(index, index - 1)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Move down") },
-                            leadingIcon = { Icon(Icons.Default.ArrowDownward, null) },
-                            enabled = index < state.queue.entries.lastIndex,
-                            onClick = {
-                                menuOpen = false
-                                actions.moveQueueItem(index, index + 1)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Open containing folder") },
-                            leadingIcon = { Icon(Icons.Default.Folder, null) },
-                            onClick = {
-                                menuOpen = false
-                                actions.openContainingFolder(track)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Edit tags") },
-                            leadingIcon = { Icon(Icons.Default.EditNote, null) },
-                            onClick = {
-                                menuOpen = false
-                                actions.openMetadataEditor(track)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Inspect metadata") },
-                            leadingIcon = { Icon(Icons.Default.Info, null) },
-                            onClick = {
-                                menuOpen = false
-                                actions.inspect(track)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Remove") },
-                            leadingIcon = { Icon(Icons.Default.Delete, null) },
-                            onClick = {
-                                menuOpen = false
-                                actions.removeQueueItem(index)
-                            },
-                        )
-                    }
-                }
-            }
-        },
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

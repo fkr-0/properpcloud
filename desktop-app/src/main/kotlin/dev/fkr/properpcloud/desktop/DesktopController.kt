@@ -182,6 +182,7 @@ class DesktopController(
     demoSourceFactory: (java.nio.file.Path) -> AudioSource = ::DesktopDemoAudioSource,
     mpvExecutable: String = "mpv",
     mpvExtraArguments: List<String> = emptyList(),
+    private val playbackLoadMutex: Mutex = Mutex(),
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val gson = Gson()
@@ -230,7 +231,6 @@ class DesktopController(
     private var playbackRequestGeneration = 0L
     private var playerRecoveryJob: Job? = null
     private var playerRecoveryGeneration = 0L
-    private val playbackLoadMutex = Mutex()
     private var pCloudConnectJob: Job? = null
     private var pCloudConnectGeneration = 0L
     private var pCloudRestoreJob: Job? = null
@@ -988,7 +988,9 @@ class DesktopController(
     }
 
     fun enqueue(track: AudioTrack, operation: QueueOperation = QueueOperation.APPEND) = scope.launch {
-        updateQueue(QueueReducer.apply(mutableState.value.queue, operation, listOf(QueueEntry(track))))
+        synchronized(queueMutationLock) {
+            updateQueue(QueueReducer.apply(mutableState.value.queue, operation, listOf(QueueEntry(track))))
+        }
     }
 
     fun enqueueFolder(folder: AudioFolder, recursive: Boolean = true, operation: QueueOperation): Job =
@@ -1069,26 +1071,25 @@ class DesktopController(
             if (queue.current != null) playCurrent(play = wasPlaying, resumeOverrideMillis = 0)
         }
     }
-    /** Clear once at the queue commit boundary; cancel any in-flight folder scan. */
+    /** Clear and stop prior media inside the same load gate, even if a later append wins. */
     fun clearQueue() = scope.launch {
-        val generation = synchronized(queueMutationLock) {
-            folderQueueRequest.incrementAndGet()
-            val scanning = folderQueueJob?.isActive == true
-            folderQueueJob?.cancel()
-            val before = mutableState.value
-            invalidatePlaybackRequests()
-            val empty = PlaybackQueue(generation = before.queue.generation + 1)
-            updateQueue(empty)
-            mutableState.value = mutableState.value.copy(
-                busy = if (scanning) false else mutableState.value.busy,
-                status = "Queue cleared",
-            )
-            empty.generation
-        }
         playbackLoadMutex.withLock {
-            val current = mutableState.value
-            if (current.queue.generation == generation && current.queue.entries.isEmpty() && current.playback.running)
-                runCatching { mpv.stop() }.onFailure(::playbackFailure)
+            synchronized(queueMutationLock) {
+                folderQueueRequest.incrementAndGet()
+                val scanning = folderQueueJob?.isActive == true
+                folderQueueJob?.cancel()
+                val before = mutableState.value
+                invalidatePlaybackRequests()
+                val empty = PlaybackQueue(generation = before.queue.generation + 1)
+                updateQueue(empty)
+                mutableState.value = mutableState.value.copy(
+                    busy = if (scanning) false else mutableState.value.busy,
+                    status = "Queue cleared",
+                )
+            }
+            // An append does not start playback; never let it suppress the stop of
+            // the old stream. A replacement load cannot enter until this gate exits.
+            runCatching { mpv.stop() }.onFailure(::playbackFailure)
         }
     }
 
@@ -1309,7 +1310,7 @@ class DesktopController(
                 }
             }
             .onSuccess {
-                if (!it) return@onSuccess
+                if (!it || !isCurrentPlaybackRequest(requestGeneration, mediaId)) return@onSuccess
                 mutableState.value = mutableState.value.copy(
                     status = if (play) "Playing ${track.name}" else "Ready to resume ${track.name}",
                     playbackLoading = false,

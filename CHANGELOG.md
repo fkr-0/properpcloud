@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Use the full primary queue beside the wide Android library, with direct Queue navigation on compact screens and no legacy truncated preview or redundant Open queue action.
+- Serialize desktop Clear with playback loads and stop the previous stream before releasing the load gate, even if a subsequent enqueue changes the queue.
+- Repair release-candidate comparison links that blocked RC.2 and RC.3 metadata validation.
+
 ## [0.4.1-rc.3] - 2026-12-05
 
 - Add a checksum-verified Google Maven Central mirror fallback for the pinned Robolectric runtime when the two Central endpoints fail. Preserve all rc.2 authentication fixes.
@@ -1121,7 +1127,9 @@ First testing release for the 0.4 minor line, consolidating the unpublished 0.3.
 - Live pCloud OAuth, folder UI, persisted queue/progress, and production playback flows
   are intentionally scheduled for `0.1.0`.
 
-[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.4.0-rc.1...HEAD
+[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.4.1-rc.3...HEAD
+[0.4.1-rc.3]: https://github.com/fkr-0/properpcloud/compare/v0.4.1-rc.2...v0.4.1-rc.3
+[0.4.1-rc.2]: https://github.com/fkr-0/properpcloud/compare/v0.4.0-rc.1...v0.4.1-rc.2
 [0.4.0-rc.1]: https://github.com/fkr-0/properpcloud/compare/v0.3.2...v0.4.0-rc.1
 [0.3.5]: https://github.com/fkr-0/properpcloud/commit/d3f42dba2296e1ddbee5fa711f4f633d840c14d8
 [0.3.4]: https://github.com/fkr-0/properpcloud/commit/71c7c199b312b4a2b40b0f85fe1fb77b51c5c96a
