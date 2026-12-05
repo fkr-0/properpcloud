@@ -20,6 +20,23 @@ class FlatpakSmokeTest(unittest.TestCase):
             bin_dir.mkdir()
             counter = work / "playback-attempts"
 
+            # Execute the actual generated probe through the production host
+            # wrapper. Only the sandbox/host transport is substituted here.
+            (bin_dir / "mpv").symlink_to(ROOT / "packaging/flatpak/mpv-host")
+            spawn = bin_dir / "flatpak-spawn"
+            spawn.write_text(
+                "#!/usr/bin/env python3\n"
+                "import os, socket, sys, time\n"
+                "assert sys.argv[1:3] == ['--host', 'mpv']\n"
+                "path = next(a.split('=', 1)[1] for a in sys.argv[3:] "
+                "if a.startswith('--input-ipc-server='))\n"
+                "s = socket.socket(socket.AF_UNIX)\n"
+                "s.bind(path)\n"
+                "time.sleep(10)\n",
+                encoding="utf-8",
+            )
+            spawn.chmod(0o755)
+
             flatpak = bin_dir / "flatpak"
             flatpak.write_text(
                 textwrap.dedent(
@@ -32,6 +49,9 @@ class FlatpakSmokeTest(unittest.TestCase):
                       exit 0
                     fi
                     if [[ " $* " == *" --command=sh "* ]]; then
+                      if [[ "${!#}" == */flatpak-host-mpv-probe.sh ]]; then
+                        exec sh "${!#}"
+                      fi
                       exit 0
                     fi
                     if [[ " $* " == *" --smoke "* ]]; then

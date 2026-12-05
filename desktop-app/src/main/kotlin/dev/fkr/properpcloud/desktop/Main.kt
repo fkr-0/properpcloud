@@ -274,7 +274,16 @@ private fun launchDesktop() = application {
 }
 
 private fun runDesktopSmoke() = runBlocking {
-    val root = Files.createTempDirectory("properpcloud-smoke-")
+    // The Flatpak mpv process runs on the host. Its IPC socket and generated
+    // media must have the same absolute paths in both mount namespaces.
+    // Use only the already granted xdg-run/properpcloud directory, never
+    // widen sandbox access to the host home or a shared /tmp.
+    val root = if (Files.exists(java.nio.file.Path.of("/.flatpak-info"))) {
+        val sharedRuntime = Files.createDirectories(XdgPaths.resolve().runtime)
+        Files.createTempDirectory(sharedRuntime, "s-")
+    } else {
+        Files.createTempDirectory("properpcloud-smoke-")
+    }
     val paths = XdgPaths(root.resolve("config"), root.resolve("data"), root.resolve("cache"), root.resolve("runtime")).create()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val source = DesktopDemoAudioSource(paths.cache.resolve("media"))
@@ -304,8 +313,9 @@ private fun runDesktopSmoke() = runBlocking {
         repository.saveQueue(playbackQueue)
         val track: AudioTrack = playbackQueue.current!!.track
         mpv.load(source.resolveStream(track.id))
-        delay(750)
-        check(mpv.state.value.running) { "mpv did not remain running" }
+        awaitSmokeCondition("initial mpv playback", attempts = 80, delayMillis = 50) {
+            mpv.state.value.running && !mpv.state.value.idle && mpv.state.value.positionMillis > 0
+        }
         val checkpoint = PlaybackProgress(
             track.sourceId,
             track.id,

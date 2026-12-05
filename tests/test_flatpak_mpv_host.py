@@ -54,6 +54,29 @@ class FlatpakMpvHostTest(unittest.TestCase):
         self.assertTrue(captured.startswith("--host\nmpv\n"))
         self.assertIn("--vid=no", captured.splitlines())
 
+    def test_allows_exact_optional_null_audio_sink(self) -> None:
+        arguments = (
+            "--no-config", "--idle=yes", "--terminal=no", "--audio-display=no",
+            "--force-window=no", "--vid=no",
+            "--input-ipc-server={runtime}/properpcloud/mpv.sock",
+        )
+        process, captured = self.run_wrapper(*arguments, "--ao=null")
+        self.assertEqual(0, process.returncode, process.stderr)
+        self.assertIn("--ao=null", captured.splitlines())
+        for extra in (("--ao=null", "--ao=null"), ("--ao=alsa",), ("--ao=null,pulse",)):
+            with self.subTest(extra=extra):
+                process, captured = self.run_wrapper(*arguments, *extra)
+                self.assertEqual(64, process.returncode)
+                self.assertEqual("", captured)
+
+    def test_rejects_original_smoke_without_video_disable(self) -> None:
+        process, captured = self.run_wrapper(
+            "--no-config", "--idle=yes", "--terminal=no", "--audio-display=no",
+            "--force-window=no", "--input-ipc-server={runtime}/properpcloud/mpv.sock",
+        )
+        self.assertEqual(64, process.returncode)
+        self.assertEqual("", captured)
+
     def test_rejects_host_script_injection(self) -> None:
         process, captured = self.run_wrapper(
             "--no-config",

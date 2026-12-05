@@ -333,7 +333,8 @@ linux_client:
       - browser OAuth through portal
       - Secret Service through session D-Bus permission
       - logind PrepareForSleep through narrowly scoped system D-Bus permission
-      - host mpv invocation accepts only properpcloud's deterministic no-config launch flags and private IPC path
+      - host mpv invocation accepts only properpcloud's deterministic no-config audio-only launch flags and private IPC path; one optional exact --ao=null permits headless playback qualification
+      - packaged playback smoke creates temporary generated media and sockets within the existing shared xdg-run/properpcloud grant, verifies real playback advancement and durable SQLite reopen, and deletes its fixture directory
       - XDG cache remains available, but local-root selection is currently disabled because no document-portal directory lease is implemented
       - host/home filesystem permissions are not widened to make local-root selection appear to work inside the sandbox
   implementation_path:

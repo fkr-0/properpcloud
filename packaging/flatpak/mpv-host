@@ -14,6 +14,7 @@ seen_terminal=0
 seen_audio_display=0
 seen_force_window=0
 seen_video_disabled=0
+seen_null_audio=0
 
 for argument in "$@"; do
   case "$argument" in
@@ -42,6 +43,15 @@ for argument in "$@"; do
         exit 64
       fi
       seen_video_disabled=1
+      ;;
+    --ao=null)
+      # Headless packaged playback qualification needs a null audio sink.
+      # Do not accept arbitrary audio outputs or duplicate overrides.
+      if [ "$seen_null_audio" -ne 0 ]; then
+        echo "properpcloud rejected duplicate null-audio flags" >&2
+        exit 64
+      fi
+      seen_null_audio=1
       ;;
     --input-ipc-server="$runtime_root"/*)
       if [ "$seen_ipc" -ne 0 ]; then

@@ -79,6 +79,7 @@ mpv \
   --terminal=no \
   --audio-display=no \
   --force-window=no \
+  --vid=no \
   --input-ipc-server="$socket" &
 mpv_pid=$!
 cleanup_probe() {
