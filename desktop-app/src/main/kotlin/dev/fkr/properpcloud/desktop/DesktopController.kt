@@ -1220,8 +1220,11 @@ class DesktopController(
         mutableState.value = mutableState.value.copy(busy = true, verifiedBackRoot = null)
         runCatching {
             val folder = selected.load(folderId) as AudioFolder
-            val preferredRoot = if (selected.id.value == "pcloud") selected.resolveFolderPath(tab.rootPath) else selected.root
-            val breadcrumbs = selected.resolveBackBreadcrumbs(folder, preferredRoot.id)
+            val verifiedBreadcrumbs = runCatching {
+                val preferredRoot = if (selected.id.value == "pcloud") selected.resolveFolderPath(tab.rootPath) else selected.root
+                selected.resolveBackBreadcrumbs(folder, preferredRoot.id)
+            }.getOrElse { if (it is CancellationException) throw it else null }
+            val breadcrumbs = verifiedBreadcrumbs ?: listOf(folder)
             val sortKey = mutableState.value.sortKey
             val nodes = FolderQueueBuilder.sortNodes(
                 selected.list(folderId),
@@ -1244,7 +1247,7 @@ class DesktopController(
                 connectedToPCloud = sources.keys.any { it.value == "pcloud" },
                 currentFolder = folder,
                 breadcrumbs = breadcrumbs,
-                verifiedBackRoot = BackRootProof.from(breadcrumbs.first(), tab),
+                verifiedBackRoot = verifiedBreadcrumbs?.firstOrNull()?.let { BackRootProof.from(it, tab) },
                 nodes = nodes,
                 progressByNodeId = progress,
                 audioTabs = tabs,

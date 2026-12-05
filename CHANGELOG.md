@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1-rc.2] - 2026-12-05
+
+- Restore the original Android application ID and OAuth callback without reverting the Kotlin namespace or Linux packaging. Existing installations under the renamed ID remain separate.
+- Allow folder listing when ancestry verification fails; leave unverified Back navigation disabled. Live authentication remains unverified.
+
 ### Changed
 
 - Rebuild the Now Playing workspace around a directly visible, fully scrollable queue; provide responsive Android and Linux queue components with current/up-next context and accessible ordering. Primary host composition remains an integration gate.

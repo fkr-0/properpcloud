@@ -87,7 +87,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "dev.fkr.properpcloud.app"
+        applicationId = "dev.properpcloud.app"
         minSdk = libs.versions.min.sdk.get().toInt()
         targetSdk = libs.versions.target.sdk.get().toInt()
         versionCode = androidVersionCode(appVersion)

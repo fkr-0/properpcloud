@@ -1609,16 +1609,19 @@ class MainViewModel(
         folderJob = viewModelScope.launch {
             runCatching {
                 check(source != null && container.sources.current.value === source) { "Folder source unavailable" }
-                val preferredRoot = if (source.id == SourceId(SourceKind.PCLOUD.id))
-                    source.resolveFolderPath(tab.rootPath) else source.root
-                val breadcrumbs = source.resolveBackBreadcrumbs(folder, preferredRoot.id)
+                val verifiedBreadcrumbs = runCatching {
+                    val preferredRoot = if (source.id == SourceId(SourceKind.PCLOUD.id))
+                        source.resolveFolderPath(tab.rootPath) else source.root
+                    source.resolveBackBreadcrumbs(folder, preferredRoot.id)
+                }.getOrElse { if (it is CancellationException) throw it else null }
+                val breadcrumbs = verifiedBreadcrumbs ?: listOf(folder)
                 val nodes = FolderQueueBuilder.sortNodes(
                     source.list(folder.id),
                     TrackSortPolicy(listOf(_state.value.sortKey, TrackSortKey.NATURAL_FILENAME)),
                 )
                 val progress = container.preferences.loadProgress(nodes.filterIsInstance<AudioTrack>())
                 currentCoroutineContext().ensureActive()
-                FolderLoadResult(nodes, breadcrumbs, source, progress)
+                FolderLoadResult(nodes, breadcrumbs, source, progress, verifiedBreadcrumbs != null)
             }.onSuccess { result ->
                 val current = _state.value
                 if (container.sources.current.value !== result.source ||
@@ -1636,7 +1639,7 @@ class MainViewModel(
                     sourceName = result.source.root.name,
                     currentFolder = folder,
                     breadcrumbs = result.breadcrumbs,
-                    verifiedBackRoot = BackRootProof.from(result.breadcrumbs.first(), tab),
+                    verifiedBackRoot = if (result.ancestryVerified) BackRootProof.from(result.breadcrumbs.first(), tab) else null,
                     nodes = result.nodes,
                     progressByNodeId = result.progress,
                     audioTabs = tabs,
@@ -2003,6 +2006,7 @@ private data class FolderLoadResult(
     val breadcrumbs: List<AudioFolder>,
     val source: AudioSource,
     val progress: Map<NodeId, dev.fkr.properpcloud.core.model.PlaybackProgress>,
+    val ancestryVerified: Boolean,
 )
 
 private data class StoredQueueRestoration(

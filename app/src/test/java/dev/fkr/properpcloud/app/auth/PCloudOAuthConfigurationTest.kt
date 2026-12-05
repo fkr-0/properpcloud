@@ -35,8 +35,8 @@ class PCloudOAuthConfigurationTest {
     @Test
     fun redirectUriMatchesTheOfficialSdkPackageConvention() {
         assertEquals(
-            "pcloud-oauth://dev.fkr.properpcloud.app",
-            PCloudOAuthConfiguration.redirectUri("dev.fkr.properpcloud.app"),
+            "pcloud-oauth://dev.properpcloud.app",
+            PCloudOAuthConfiguration.redirectUri(dev.fkr.properpcloud.app.BuildConfig.APPLICATION_ID),
         )
     }
 }
