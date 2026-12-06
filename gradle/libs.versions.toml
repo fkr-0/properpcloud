@@ -20,7 +20,7 @@ datastore = "1.3.0"
 core = "1.19.0"
 robolectric = "4.18.1"
 androidx-test-core = "1.7.0"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 
 [libraries]
 media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
