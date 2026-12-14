@@ -23,7 +23,7 @@ build:
       pinned_digest: sha256:b9142586f9712700c6c9e07adcedfb18608b1a3a056e4001423a3354adfa9d80
       update_rule: Digest updates require a reviewed image build and complete verification run.
     gradle:
-      version: 9.9.1
+      version: 9.9.3
       launcher: committed wrapper
       distribution: bin
       checksum: mandatory in gradle-wrapper.properties
@@ -218,7 +218,7 @@ build:
         correction: Buildx and GitHub Actions BuildKit cache
   integration_steps:
     bootstrap:
-      - The committed Gradle 9.9.1 wrapper and distribution checksum are reviewed and verified.
+      - The committed Gradle 9.9.3 wrapper and distribution checksum are reviewed and verified.
       - Build image with make image.
       - Run make doctor.
       - Resolve dependencies and commit verification metadata.
