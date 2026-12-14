@@ -32,6 +32,7 @@ build:
       command_line_tools: 15859902
       command_line_tools_sha256: 4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583
       compile_sdk: 37
+      compile_sdk_minor: 1
       target_sdk: 36
       build_tools: 37.0.0
       policy: Compile with the current stable AndroidX baseline while keeping target SDK 36 until Android 17 compatibility validation completes.

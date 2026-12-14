@@ -116,7 +116,7 @@ release_gates:
   build:
     - pinned Docker image
     - Eclipse Temurin JDK 21 for Android 16 Robolectric compatibility
-    - compile SDK 37, target SDK 36
+    - compile SDK 37.1, target SDK 36
     - debug/demo APK assembly
     - release APK assembly with external signing boundary documented
   evidence:
