@@ -71,6 +71,7 @@ class MpvController(
     private var polling: Job? = null
     private var eventReader: Job? = null
     private val pendingLoad = AtomicReference<PendingMpvLoad?>(null)
+    private val completedTracks = AtomicLong()
     private val loadGeneration = AtomicLong(0)
     private val closing = AtomicBoolean(false)
     private val expectedIdle = AtomicBoolean(true)
@@ -286,6 +287,11 @@ class MpvController(
         mutableState.value = mutableState.value.copy(volume = volume)
     }
 
+    /** Consumes the end-of-track signal so later state changes cannot advance the queue twice. */
+    fun acknowledgeCompletion() = synchronized(playbackRouteLock) {
+        mutableState.value = mutableState.value.copy(eofReached = false)
+    }
+
     /** Revoke before asynchronous stop/logout; a late load must not revive the old route. */
     internal fun invalidatePlaybackRoute() = synchronized(playbackRouteLock) {
         loadGeneration.incrementAndGet()
@@ -376,6 +382,22 @@ class MpvController(
             "end-file" -> synchronized(playbackRouteLock) {
                 val reason = event.get("reason")?.takeUnless { it.isJsonNull }?.asString
                 val entryId = event.get("playlist_entry_id")?.takeUnless { it.isJsonNull }?.asLong
+                if (reason == "eof" && processGeneration == this.processGeneration.get() &&
+                    entryId != null && entryId == activePlaylistEntryId) {
+                    // mpv drops eof-reached and time-pos once idle, so this event is the only
+                    // reliable evidence that the track finished rather than failed.
+                    activePlaylistEntryId = null
+                    expectedIdle.set(true)
+                    completedTracks.incrementAndGet()
+                    val current = mutableState.value
+                    mutableState.value = current.copy(
+                        paused = true,
+                        idle = true,
+                        eofReached = true,
+                        positionMillis = current.durationMillis ?: current.positionMillis,
+                        error = null,
+                    )
+                }
                 if (reason == "error" && processGeneration == this.processGeneration.get() &&
                     entryId != null && entryId == activePlaylistEntryId) {
                     val diagnostic = event.get("file_error")?.takeUnless { it.isJsonNull }?.asString.orEmpty()
@@ -401,6 +423,20 @@ class MpvController(
     private suspend fun pollState(monitoredProcess: Process, generation: Long) {
         while (scope.isActive && monitoredProcess.isAlive && generation == processGeneration.get()) {
             runCatching {
+                val completedBefore = completedTracks.get()
+                val loadBefore = loadGeneration.get()
+                // An idle player has no position to report; end-file events already describe why.
+                if (propertyBoolean("idle-active") == true &&
+                    runCatching { propertyDouble("time-pos") }.getOrNull() == null
+                ) {
+                    synchronized(playbackRouteLock) {
+                        // A deliberate stop must still read as idle; a completed track already does.
+                        if (expectedIdle.get() && loadBefore == loadGeneration.get()) {
+                            mutableState.value = mutableState.value.copy(idle = true)
+                        }
+                    }
+                    return@runCatching
+                }
                 val position = propertyDouble("time-pos")?.times(1_000)?.toLong() ?: 0
                 val duration = propertyDouble("duration")?.times(1_000)?.toLong()
                 val paused = propertyBoolean("pause") ?: true
@@ -408,17 +444,22 @@ class MpvController(
                 val eofReached = propertyBoolean("eof-reached") ?: false
                 val speed = propertyDouble("speed")?.toFloat()?.coerceIn(0.5f, 3f) ?: mutableState.value.speed
                 val volume = propertyDouble("volume")?.toFloat()?.div(100f)?.coerceIn(0f, 1f) ?: mutableState.value.volume
-                mutableState.value = mpvPlaybackState(
-                    previous = mutableState.value,
-                    paused = paused,
-                    positionMillis = position,
-                    durationMillis = duration,
-                    idle = idle,
-                    eofReached = eofReached,
-                    expectedIdle = expectedIdle.get(),
-                    speed = speed,
-                    volume = volume,
-                )
+                synchronized(playbackRouteLock) {
+                    // A reply that straddles a track change would undo the newer state.
+                    if (completedBefore == completedTracks.get() && loadBefore == loadGeneration.get()) {
+                        mutableState.value = mpvPlaybackState(
+                            previous = mutableState.value,
+                            paused = paused,
+                            positionMillis = position,
+                            durationMillis = duration,
+                            idle = idle,
+                            eofReached = eofReached,
+                            expectedIdle = expectedIdle.get(),
+                            speed = speed,
+                            volume = volume,
+                        )
+                    }
+                }
             }.onFailure {
                 mutableState.value = mutableState.value.copy(error = "mpv IPC became unavailable")
             }

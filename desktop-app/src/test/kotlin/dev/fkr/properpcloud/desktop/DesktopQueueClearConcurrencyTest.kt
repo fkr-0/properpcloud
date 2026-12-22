@@ -68,4 +68,34 @@ class DesktopQueueClearConcurrencyTest {
             assertTrue(Files.readString(paths.runtime.resolve("commands.jsonl")).contains("[\"stop\"]"))
         }
     }
+
+    @Test
+    fun seekingWithNothingLoadedNeverReachesMpvAsAFailingCommand() = runBlocking {
+        val dir = temporary.root.toPath()
+        val paths = XdgPaths(dir.resolve("cfg"), dir.resolve("data"), dir.resolve("cache"),
+            dir.resolve("run")).create()
+        val fake = dir.resolve("fake-mpv")
+        requireNotNull(javaClass.getResourceAsStream("/dev/fkr/properpcloud/desktop/playback/fake-mpv.py")).use {
+            Files.copy(it, fake)
+        }
+        check(fake.toFile().setExecutable(true))
+        val source = DesktopDemoAudioSource(paths.cache.resolve("demo-media"))
+        val track = source.list(source.list(source.root.id).filterIsInstance<AudioFolder>()
+            .first { it.name == "Numbered tracks" }.id).filterIsInstance<AudioTrack>().first()
+        DesktopController(paths = paths, initialSourceFactory = { source }, mpvExecutable = fake.toString()).use { controller ->
+            withTimeout(15_000) { controller.state.first { it.currentFolder?.id == source.root.id && !it.busy } }
+            controller.play(track).join()
+            withTimeout(15_000) { controller.state.first { it.playback.running && !it.playback.idle } }
+
+            controller.stop().join()
+            withTimeout(10_000) { controller.state.first { it.playback.idle } }
+            controller.seek(30_000).join()
+            assertEquals("", controller.state.value.status)
+
+            controller.seek(-30_000).join()
+            withTimeout(10_000) { controller.state.first { !it.playback.idle } }
+            assertTrue(controller.state.value.playback.paused)
+            assertEquals("", controller.state.value.status)
+        }
+    }
 }

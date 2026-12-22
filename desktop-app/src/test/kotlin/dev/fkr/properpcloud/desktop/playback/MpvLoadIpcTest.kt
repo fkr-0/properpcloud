@@ -6,7 +6,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -48,6 +51,34 @@ class MpvLoadIpcTest {
             assertFalse("failed preparation must not unpause", afterFailure.any {
                 it.size() == 3 && it[0].asString == "set_property" && it[1].asString == "pause" && !it[2].asBoolean
             })
+        } finally {
+            controller.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun finishedTrackStaysCompletedAcrossPollsWithoutLookingLikeAFailure() = runBlocking {
+        val root = temporary.root.toPath()
+        val fake = root.resolve("fake-mpv")
+        requireNotNull(javaClass.getResourceAsStream("/dev/fkr/properpcloud/desktop/playback/fake-mpv.py")).use {
+            java.nio.file.Files.copy(it, fake)
+        }
+        check(fake.toFile().setExecutable(true))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val controller = MpvController(root, scope, executable = fake.toString())
+        try {
+            controller.load(StreamHandle("file:///synthetic-ends-by-itself"), play = true)
+            withTimeout(5_000) { controller.state.first { it.eofReached && it.idle } }
+            delay(1_200) // at least two polls of the idle player
+
+            val finished = controller.state.value
+            assertTrue(finished.eofReached && finished.idle)
+            assertEquals(null, finished.error)
+            assertFalse(finished.streamFailure)
+
+            controller.acknowledgeCompletion()
+            assertFalse(controller.state.value.eofReached)
         } finally {
             controller.close()
             scope.cancel()

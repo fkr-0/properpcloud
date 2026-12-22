@@ -19,6 +19,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -197,6 +204,18 @@ fun DesktopApp(
     var focusTarget by remember { mutableStateOf(DesktopFocusTarget.LIBRARY) }
     var librarySelection by remember { mutableStateOf(0) }
     var queueSelection by remember { mutableStateOf(0) }
+    var keyBindings by remember { mutableStateOf(controller.keyBindingsStore.load()) }
+    val libraryList = rememberLazyListState()
+    val queueList = rememberLazyListState()
+    val shortcutFocus = remember { FocusRequester() }
+    var typing by remember { mutableStateOf(false) }
+    // Key events only travel along the focus path, so something here must hold focus from the start.
+    LaunchedEffect(Unit) { shortcutFocus.requestFocus() }
+    LaunchedEffect(state.searchExpanded) { if (!state.searchExpanded) typing = false }
+    LaunchedEffect(state.currentFolder?.id) {
+        librarySelection = 0
+        libraryList.scrollToItem(0)
+    }
     var warningSerial by remember { mutableStateOf(0) }
     var exitWarning by remember { mutableStateOf(false) }
     SideEffect { backNavigation.observe(state, accountDialog || keyboardHelp) }
@@ -249,7 +268,7 @@ fun DesktopApp(
                         }
                     }
                 }
-            }.onPreviewKeyEvent { event ->
+            }.focusRequester(shortcutFocus).onPreviewKeyEvent { event ->
                 // Commit only on release: holding Alt+Left cannot count as two backs.
                 if (event.key == Key.DirectionLeft && event.isAltPressed) {
                     if (event.type == KeyEventType.KeyUp) back()
@@ -260,7 +279,8 @@ fun DesktopApp(
                     backNavigation.interacted()
                     exitWarning = false
                 }
-                when (val shortcut = resolveDesktopShortcut(event, focusTarget, accountDialog || keyboardHelp)) {
+                val shortcut = resolveDesktopShortcut(event, focusTarget, accountDialog || keyboardHelp, keyBindings, typing)
+                when (shortcut) {
                     DesktopShortcut.PlayPause -> controller.playPause()
                     DesktopShortcut.Next -> controller.next()
                     DesktopShortcut.Previous -> controller.previous()
@@ -306,10 +326,31 @@ fun DesktopApp(
                         controller.moveQueue(queueSelection, shortcut.delta)
                         queueSelection = destination
                     }
+                    is DesktopShortcut.PageSelection -> if (focusTarget == DesktopFocusTarget.LIBRARY) {
+                        librarySelection = moveSelection(
+                            librarySelection, shortcut.direction * libraryList.pageSize(), desktopVisibleNodes(state).size,
+                        )
+                    } else {
+                        queueSelection = moveSelection(
+                            queueSelection, shortcut.direction * queueList.pageSize(), state.queue.entries.size,
+                        )
+                    }
+                    is DesktopShortcut.SelectEdge -> {
+                        val count = if (focusTarget == DesktopFocusTarget.LIBRARY) {
+                            desktopVisibleNodes(state).size
+                        } else {
+                            state.queue.entries.size
+                        }
+                        val edge = moveSelection(0, if (shortcut.last) count else 0, count)
+                        if (focusTarget == DesktopFocusTarget.LIBRARY) librarySelection = edge else queueSelection = edge
+                    }
+                    DesktopShortcut.ParentFolder -> state.breadcrumbs.getOrNull(state.breadcrumbs.lastIndex - 1)
+                        ?.let(controller::navigateTo)
+                    DesktopShortcut.LeaveTextField -> shortcutFocus.requestFocus()
                     null -> return@onPreviewKeyEvent false
                 }
                 true
-            },
+            }.focusable(),
             topBar = {
                 TopAppBar(
                     title = { Text("properpcloud", Modifier.semantics { heading() }) },
@@ -342,7 +383,9 @@ fun DesktopApp(
                         controller = controller,
                         selectedIndex = librarySelection,
                         keyboardFocused = focusTarget == DesktopFocusTarget.LIBRARY,
-                        onSelected = { librarySelection = it; focusTarget = DesktopFocusTarget.LIBRARY },
+                        onSelected = { librarySelection = it; focusTarget = DesktopFocusTarget.LIBRARY; shortcutFocus.requestFocus() },
+                        listState = libraryList,
+                        onTypingChanged = { typing = it },
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                     Divider(Modifier.fillMaxHeight().width(1.dp))
@@ -351,7 +394,8 @@ fun DesktopApp(
                         controller = controller,
                         selectedIndex = queueSelection,
                         keyboardFocused = focusTarget == DesktopFocusTarget.QUEUE,
-                        onSelected = { queueSelection = it; focusTarget = DesktopFocusTarget.QUEUE },
+                        onSelected = { queueSelection = it; focusTarget = DesktopFocusTarget.QUEUE; shortcutFocus.requestFocus() },
+                        listState = queueList,
                         modifier = Modifier.widthIn(min = 320.dp, max = 440.dp).fillMaxHeight(),
                         onClear = { controller.clearQueue() },
                     )
@@ -366,7 +410,14 @@ fun DesktopApp(
             }
         }
         if (accountDialog) AccountDialog(state, controller, onDismiss = { controller.cancelPCloudLogin(); accountDialog = false })
-        if (keyboardHelp) KeyboardHelpDialog(onDismiss = { keyboardHelp = false })
+        if (keyboardHelp) {
+            KeyboardHelpDialog(
+                bindings = keyBindings,
+                file = controller.keyBindingsStore.file.toString(),
+                onPreset = { keyBindings = controller.keyBindingsStore.selectPreset(it) },
+                onDismiss = { keyboardHelp = false },
+            )
+        }
     }
 }
 
@@ -839,12 +890,33 @@ private fun LocalWorkbenchPane(
 }
 
 @Composable
-private fun KeyboardHelpDialog(onDismiss: () -> Unit) {
+private fun KeyboardHelpDialog(
+    bindings: KeyBindings,
+    file: String,
+    onPreset: (KeyPreset) -> Unit,
+    onDismiss: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Keyboard controls") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    KeyPreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = bindings.preset == preset,
+                            onClick = { onPreset(preset) },
+                            label = { Text("${preset.id.replaceFirstChar(Char::uppercase)} keys") },
+                        )
+                    }
+                }
+                KeyAction.entries.forEach { action ->
+                    val keys = bindings.text[action].orEmpty()
+                    if (keys.isNotEmpty()) Text("${keys.joinToString(" / ")} · ${action.label.lowercase()}")
+                }
+                bindings.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Text("Customize in $file (read at startup)", style = MaterialTheme.typography.labelSmall)
+                Text("Esc · leave the search field")
                 Text("Ctrl+L · focus library")
                 Text("Ctrl+Q · focus queue")
                 Text("Space · play/pause")
@@ -931,6 +1003,8 @@ private fun LibraryPane(
     selectedIndex: Int,
     keyboardFocused: Boolean,
     onSelected: (Int) -> Unit,
+    listState: LazyListState,
+    onTypingChanged: (Boolean) -> Unit,
     modifier: Modifier,
 ) {
     val visibleNodes = desktopVisibleNodes(state)
@@ -974,7 +1048,7 @@ private fun LibraryPane(
             OutlinedTextField(
                 value = state.searchQuery,
                 onValueChange = controller::updateSearchQuery,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { onTypingChanged(it.isFocused) },
                 singleLine = true,
                 label = { Text("Search ${state.audioTabs.active.definition.name}") },
                 placeholder = { Text("Type at least 3 characters") },
@@ -995,113 +1069,117 @@ private fun LibraryPane(
             }
         }
         Spacer(Modifier.height(12.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (state.searchExpanded && state.searchQuery.trim().length >= 3 && !state.searchBusy && visibleNodes.isEmpty()) {
-                item { Text("No matching filenames", style = MaterialTheme.typography.bodyMedium) }
-            }
-            itemsIndexed(visibleNodes, key = { _, node -> node.sourceId.value + node.id.value }) { index, node ->
-                var menu by remember(node.id) { mutableStateOf(false) }
-                val keyboardSelected = keyboardFocused && index == selectedIndex
-                val currentTrack = state.queue.current?.track
-                val isCurrentTrack = node is AudioTrack && currentTrack?.sourceId == node.sourceId && currentTrack.id == node.id
-                val progress = if (node is AudioTrack) state.progressByNodeId[node.id] else null
-                ElevatedCard(
-                    modifier = Modifier.fillMaxWidth()
-                        .semantics {
-                            selected = keyboardSelected
-                            stateDescription = if (keyboardSelected) "Keyboard selected" else "Not selected"
-                            contentDescription = when (node) {
-                                is AudioFolder -> "Folder ${node.name}"
-                                is AudioTrack -> "Track ${node.name}"
-                                is LibraryFile -> if (node.kind == LibraryFileKind.PLAYLIST) "Playlist file ${node.name}" else "File ${node.name}"
-                            }
-                        }
-                        .combinedClickable(
-                        onClick = { onSelected(index); controller.inspect(node) },
-                        onDoubleClick = { onSelected(index); controller.open(node) },
-                        onLongClick = { onSelected(index); menu = true },
-                    ),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .background(
-                                when {
-                                    keyboardFocused && index == selectedIndex -> MaterialTheme.colorScheme.secondaryContainer
-                                    isCurrentTrack -> MaterialTheme.colorScheme.primaryContainer
-                                    else -> MaterialTheme.colorScheme.surface
-                                },
-                            )
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            when (node) {
-                                is AudioFolder -> Icons.Default.Folder
-                                is AudioTrack -> if (isCurrentTrack) Icons.Default.PlayArrow else Icons.Default.LibraryMusic
-                                is LibraryFile -> Icons.Default.Description
-                            },
-                            null,
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(node.name, fontWeight = FontWeight.Medium)
-                            if (node is AudioTrack) {
-                                Text(
-                                    listOfNotNull(
-                                        node.taggedTitle,
-                                        node.durationMillis?.let(::formatDuration),
-                                        node.sizeBytes?.let(::formatBytes),
-                                        node.name.substringAfterLast('.', "audio").uppercase(),
-                                    ).joinToString(" · "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                                progress?.let { saved ->
-                                    val percent = saved.durationMillis?.takeIf { it > 0 }
-                                        ?.let { ((saved.positionMillis * 100) / it).coerceIn(0, 100) }
-                                    Text(
-                                        buildString {
-                                            append("Last played ").append(formatLastPlayed(saved.observedAtEpochMillis))
-                                            if (percent != null) append(" · $percent%")
-                                            append(" · ").append(formatDuration(saved.positionMillis))
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                    )
+        FollowSelection(listState, selectedIndex, visibleNodes.size)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxSize().padding(end = 12.dp), state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (state.searchExpanded && state.searchQuery.trim().length >= 3 && !state.searchBusy && visibleNodes.isEmpty()) {
+                    item { Text("No matching filenames", style = MaterialTheme.typography.bodyMedium) }
+                }
+                itemsIndexed(visibleNodes, key = { _, node -> node.sourceId.value + node.id.value }) { index, node ->
+                    var menu by remember(node.id) { mutableStateOf(false) }
+                    val keyboardSelected = keyboardFocused && index == selectedIndex
+                    val currentTrack = state.queue.current?.track
+                    val isCurrentTrack = node is AudioTrack && currentTrack?.sourceId == node.sourceId && currentTrack.id == node.id
+                    val progress = if (node is AudioTrack) state.progressByNodeId[node.id] else null
+                    ElevatedCard(
+                        modifier = Modifier.fillMaxWidth()
+                            .semantics {
+                                selected = keyboardSelected
+                                stateDescription = if (keyboardSelected) "Keyboard selected" else "Not selected"
+                                contentDescription = when (node) {
+                                    is AudioFolder -> "Folder ${node.name}"
+                                    is AudioTrack -> "Track ${node.name}"
+                                    is LibraryFile -> if (node.kind == LibraryFileKind.PLAYLIST) "Playlist file ${node.name}" else "File ${node.name}"
                                 }
-                            } else if (node is LibraryFile) {
-                                Text(if (node.kind == LibraryFileKind.PLAYLIST) "Playlist file" else "File", style = MaterialTheme.typography.bodySmall)
                             }
-                            if (keyboardSelected) {
-                                Text("Selected", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.QueueMusic, "Actions") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            when (node) {
-                                is AudioTrack -> {
-                                    if (progress != null && !progress.completed && progress.positionMillis > 0) {
-                                        DropdownMenuItem(
-                                            { Text("Resume at ${formatDuration(progress.positionMillis)}") },
-                                            onClick = { menu = false; controller.play(node) },
+                            .combinedClickable(
+                            onClick = { onSelected(index); controller.inspect(node) },
+                            onDoubleClick = { onSelected(index); controller.open(node) },
+                            onLongClick = { onSelected(index); menu = true },
+                        ),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .background(
+                                    when {
+                                        keyboardFocused && index == selectedIndex -> MaterialTheme.colorScheme.secondaryContainer
+                                        isCurrentTrack -> MaterialTheme.colorScheme.primaryContainer
+                                        else -> MaterialTheme.colorScheme.surface
+                                    },
+                                )
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                when (node) {
+                                    is AudioFolder -> Icons.Default.Folder
+                                    is AudioTrack -> if (isCurrentTrack) Icons.Default.PlayArrow else Icons.Default.LibraryMusic
+                                    is LibraryFile -> Icons.Default.Description
+                                },
+                                null,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(node.name, fontWeight = FontWeight.Medium)
+                                if (node is AudioTrack) {
+                                    Text(
+                                        listOfNotNull(
+                                            node.taggedTitle,
+                                            node.durationMillis?.let(::formatDuration),
+                                            node.sizeBytes?.let(::formatBytes),
+                                            node.name.substringAfterLast('.', "audio").uppercase(),
+                                        ).joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    progress?.let { saved ->
+                                        val percent = saved.durationMillis?.takeIf { it > 0 }
+                                            ?.let { ((saved.positionMillis * 100) / it).coerceIn(0, 100) }
+                                        Text(
+                                            buildString {
+                                                append("Last played ").append(formatLastPlayed(saved.observedAtEpochMillis))
+                                                if (percent != null) append(" · $percent%")
+                                                append(" · ").append(formatDuration(saved.positionMillis))
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
                                         )
                                     }
-                                    DropdownMenuItem({ Text("Play now") }, onClick = { menu = false; controller.play(node) })
-                                    DropdownMenuItem({ Text("Play next") }, onClick = { menu = false; controller.enqueue(node, QueueOperation.PLAY_NEXT) })
-                                    DropdownMenuItem({ Text("Append") }, onClick = { menu = false; controller.enqueue(node) })
+                                } else if (node is LibraryFile) {
+                                    Text(if (node.kind == LibraryFileKind.PLAYLIST) "Playlist file" else "File", style = MaterialTheme.typography.bodySmall)
                                 }
-                                is AudioFolder -> {
-                                    DropdownMenuItem({ Text("Open") }, onClick = { menu = false; controller.open(node) })
-                                    DropdownMenuItem({ Text("Play direct children") }, onClick = { menu = false; controller.enqueueFolder(node, false, QueueOperation.REPLACE) })
-                                    DropdownMenuItem({ Text("Append subtree") }, onClick = { menu = false; controller.enqueueFolder(node, true, QueueOperation.APPEND) })
+                                if (keyboardSelected) {
+                                    Text("Selected", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                                 }
-                                is LibraryFile -> Unit
                             }
-                            DropdownMenuItem({ Text("Inspect") }, onClick = { menu = false; controller.inspect(node) })
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Default.QueueMusic, "Actions") }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                when (node) {
+                                    is AudioTrack -> {
+                                        if (progress != null && !progress.completed && progress.positionMillis > 0) {
+                                            DropdownMenuItem(
+                                                { Text("Resume at ${formatDuration(progress.positionMillis)}") },
+                                                onClick = { menu = false; controller.play(node) },
+                                            )
+                                        }
+                                        DropdownMenuItem({ Text("Play now") }, onClick = { menu = false; controller.play(node) })
+                                        DropdownMenuItem({ Text("Play next") }, onClick = { menu = false; controller.enqueue(node, QueueOperation.PLAY_NEXT) })
+                                        DropdownMenuItem({ Text("Append") }, onClick = { menu = false; controller.enqueue(node) })
+                                    }
+                                    is AudioFolder -> {
+                                        DropdownMenuItem({ Text("Open") }, onClick = { menu = false; controller.open(node) })
+                                        DropdownMenuItem({ Text("Play direct children") }, onClick = { menu = false; controller.enqueueFolder(node, false, QueueOperation.REPLACE) })
+                                        DropdownMenuItem({ Text("Append subtree") }, onClick = { menu = false; controller.enqueueFolder(node, true, QueueOperation.APPEND) })
+                                    }
+                                    is LibraryFile -> Unit
+                                }
+                                DropdownMenuItem({ Text("Inspect") }, onClick = { menu = false; controller.inspect(node) })
+                            }
                         }
                     }
                 }
             }
+            ListScrollbar(listState)
         }
     }
 }

@@ -190,6 +190,7 @@ class DesktopController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val gson = Gson()
     private val repository = SqliteStateRepository.openResilient(paths.data.resolve("properpcloud.db"))
+    val keyBindingsStore = KeyBindingsStore(paths.config.resolve("keybindings.json"))
     private val vault = SecretServiceVault()
     private val mpv = MpvController(paths.runtime, scope, mpvExecutable, mpvExtraArguments)
     private val initialSource = initialSourceFactory(paths.cache)
@@ -1150,6 +1151,9 @@ class DesktopController(
             val track = mutableState.value.queue.current?.track
             if (track != null) streamRetryGate.reset(MediaIdentity.encode(track.sourceId, track.id))
             refreshStreamAfterFailure(playback)
+        } else if (nothingLoaded()) {
+            // Nothing is loaded (finished or stopped), so there is no pause state to toggle.
+            playCurrent()
         } else {
             runCatching {
                 if (playback.paused) mpv.reloadAudioOutput()
@@ -1159,6 +1163,10 @@ class DesktopController(
     }
     fun pause() = scope.launch { runCatching { mpv.pause(true) }.onFailure(::playbackFailure) }
     fun resume() = scope.launch {
+        if (nothingLoaded()) {
+            playCurrent()
+            return@launch
+        }
         runCatching {
             mpv.reloadAudioOutput()
             mpv.pause(false)
@@ -1169,8 +1177,28 @@ class DesktopController(
         invalidatePlaybackRequests()
         runCatching { mpv.stop() }.onFailure(::playbackFailure)
     }
-    fun seek(offsetMillis: Long) = scope.launch { runCatching { mpv.seekRelative(offsetMillis) }.onFailure(::playbackFailure) }
-    fun seekAbsolute(positionMillis: Long) = scope.launch { runCatching { mpv.seekAbsolute(positionMillis) }.onFailure(::playbackFailure) }
+    fun seek(offsetMillis: Long) = scope.launch {
+        if (nothingLoaded()) {
+            // Only rewinding makes sense on a finished track: bring it back, paused, at the new position.
+            val position = mutableState.value.playback.positionMillis
+            if (offsetMillis < 0) playCurrent(play = false, resumeOverrideMillis = (position + offsetMillis).coerceAtLeast(0))
+            return@launch
+        }
+        runCatching { mpv.seekRelative(offsetMillis) }.onFailure(::playbackFailure)
+    }
+    fun seekAbsolute(positionMillis: Long) = scope.launch {
+        if (nothingLoaded()) {
+            playCurrent(play = false, resumeOverrideMillis = positionMillis)
+            return@launch
+        }
+        runCatching { mpv.seekAbsolute(positionMillis) }.onFailure(::playbackFailure)
+    }
+
+    /** mpv rejects seek and pause commands once a track has finished or been stopped. */
+    private fun nothingLoaded(): Boolean = mutableState.value.let {
+        it.playback.idle && !it.playback.streamFailure && !it.playback.restartAvailable &&
+            !it.playbackLoading && it.queue.current != null
+    }
     fun setPlaybackSpeed(speed: Float) {
         val normalized = speed.coerceIn(0.5f, 3f)
         updateActiveTab { it.copy(playbackSpeed = normalized) }
@@ -1680,6 +1708,7 @@ class DesktopController(
         completionHandledFor = mediaId
         scope.launch {
             checkpoint(mutableState.value.playback, force = true)
+            mpv.acknowledgeCompletion()
             val current = mutableState.value
             val queue = current.queue
             val tab = current.audioTabs.active

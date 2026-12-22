@@ -32,6 +32,20 @@ By default, duplicate stable source/node identities collapse to their first occu
 
 Queue assembly is cancellable and bounded. A partial result is explicit; permission or network failures are not silently presented as a complete folder.
 
+## Desktop keyboard navigation
+
+Page Up/Down and Home/End move the selection in the focused list (`Ctrl+L` library, `Ctrl+Q` queue). Press F1 to see all keys and to switch between the default and vim presets.
+
+The vim preset adds `j`/`k` to select, `J`/`K` to move a queue item (or page through the library), `g`/`G` for first and last, `h` for the parent folder, `l` to open, and `Ctrl+d`/`Ctrl+u` to page. Press Escape to leave the search field before using them.
+
+To remap keys, edit `keybindings.json` in the properpcloud configuration directory and restart. F1 shows its full path.
+
+```json
+{"preset": "vim", "bindings": {"parent": ["h", "Backspace"], "open": ["l", "o"]}}
+```
+
+The actions are `select_next`, `select_previous`, `page_down`, `page_up`, `first`, `last`, `open`, `parent`, `shift_down` and `shift_up`. An entry replaces that action's preset keys.
+
 ## Queue persistence
 
 Persistent queue entries contain only:

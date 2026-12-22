@@ -242,6 +242,11 @@ ux:
           Up_or_Down: volume_5_percent
           Ctrl_Left_or_Right: previous_or_next
           Ctrl_Up_or_Down: move_keyboard_selection
+          PageUp_or_PageDown: move_selection_by_one_visible_page
+          Home_or_End: first_or_last_item
+          configurable: list actions are remappable through keybindings.json with default and vim presets
+          text_entry: a focused search field keeps typing, editing and caret keys; Escape leaves it
+        desktop_lists: visible scrollbar, and the keyboard selection is scrolled into view
         desktop_tray:
           availability: only when the host reports system-tray support
           controls: [show_player, play_pause, previous, next, quit]

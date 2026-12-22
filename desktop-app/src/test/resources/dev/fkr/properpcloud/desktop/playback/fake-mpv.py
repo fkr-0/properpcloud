@@ -40,6 +40,9 @@ def handle(conn, request):
     if command[0] == "set_property":
         if command[1] == "pause":
             paused = command[2]
+            if not paused and "ends-by-itself" in media:
+                idle = True
+                event(conn, {"event": "end-file", "reason": "eof", "playlist_entry_id": entry})
     elif command[0] == "loadfile":
         entry += 1
         media = command[1]
@@ -51,7 +54,10 @@ def handle(conn, request):
         data = {"pause": paused, "idle-active": idle, "eof-reached": False,
                 "time-pos": 0.0, "duration": 30.0, "speed": 1.0, "volume": 100.0,
                 "track-list": [{"type": "audio"}]}.get(command[1])
-    elif command[0] == "seek" and "seek-failure" in media:
+        # Real mpv reports these as unavailable once it is idle.
+        if idle and command[1] in ("time-pos", "duration", "eof-reached"):
+            data, error = None, "property unavailable"
+    elif command[0] == "seek" and (idle or "seek-failure" in media):
         error = "error running command"
     elif command[0] == "stop":
         idle = True

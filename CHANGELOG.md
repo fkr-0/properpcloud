@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-22
+
+### Added
+
+- Desktop list keys: Page Up/Down and Home/End move the selection, the lists follow it, and library and queue show a scrollbar.
+- Desktop keybindings are configurable through `keybindings.json`, with `default` and `vim` presets selectable in the F1 dialog.
+
+### Fixed
+
+- The desktop queue advances again after a track ends. mpv reports neither `eof-reached` nor a position once idle, so completion is now taken from its `end-file` event.
+- Play restarts the current track when nothing is loaded.
+- The skip and seek controls no longer raise an mpv error on a finished or stopped track; rewinding reloads it paused.
+- Typing in the desktop search field no longer triggers playback shortcuts.
+
 ## [0.5.4] - 2026-12-22
 
 ### Fixed
@@ -1199,7 +1213,8 @@ First testing release for the 0.4 minor line, consolidating the unpublished 0.3.
 - Live pCloud OAuth, folder UI, persisted queue/progress, and production playback flows
   are intentionally scheduled for `0.1.0`.
 
-[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.5.4...HEAD
+[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.5.5...HEAD
+[0.5.5]: https://github.com/fkr-0/properpcloud/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/fkr-0/properpcloud/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/fkr-0/properpcloud/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/fkr-0/properpcloud/compare/v0.5.1...v0.5.2

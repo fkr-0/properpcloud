@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -38,6 +40,7 @@ internal fun PrimaryQueuePane(
     onSelected: (Int) -> Unit,
     modifier: Modifier,
     onClear: (() -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     DesktopQueueContent(
         state, selectedIndex, keyboardFocused, onSelected, modifier,
@@ -52,6 +55,7 @@ internal fun PrimaryQueuePane(
             toggleShuffle = { controller.toggleShuffle() },
             cycleRepeat = { controller.cycleRepeatMode() },
         ),
+        listState,
     )
 }
 
@@ -75,6 +79,7 @@ internal fun DesktopQueueContent(
     onSelected: (Int) -> Unit,
     modifier: Modifier,
     actions: DesktopQueueCommands,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     var confirmClear by remember(state.queue) { mutableStateOf(false) }
     var saveDialogOpen by remember { mutableStateOf(false) }
@@ -133,68 +138,72 @@ internal fun DesktopQueueContent(
             Text(state.status, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.height(8.dp))
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("desktop-queue-list"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            itemsIndexed(state.queue.entries) { index, entry ->
-                val keyboardSelected = keyboardFocused && index == selectedIndex
-                val currentTrack = index == state.queue.currentIndex
-                Surface(
-                    tonalElevation = if (currentTrack) 3.dp else 0.dp,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                        .semantics {
-                            selected = keyboardSelected
-                            stateDescription = when {
-                                currentTrack && keyboardSelected -> "Current track and keyboard selected"
-                                currentTrack -> "Current track"
-                                keyboardSelected -> "Keyboard selected"
-                                else -> "Queued track"
+        FollowSelection(listState, selectedIndex, state.queue.entries.size)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxSize().padding(end = 12.dp).testTag("desktop-queue-list"), state = listState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                itemsIndexed(state.queue.entries) { index, entry ->
+                    val keyboardSelected = keyboardFocused && index == selectedIndex
+                    val currentTrack = index == state.queue.currentIndex
+                    Surface(
+                        tonalElevation = if (currentTrack) 3.dp else 0.dp,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                            .semantics {
+                                selected = keyboardSelected
+                                stateDescription = when {
+                                    currentTrack && keyboardSelected -> "Current track and keyboard selected"
+                                    currentTrack -> "Current track"
+                                    keyboardSelected -> "Keyboard selected"
+                                    else -> "Queued track"
+                                }
+                                contentDescription = "Queued track ${entry.track.name}"
                             }
-                            contentDescription = "Queued track ${entry.track.name}"
-                        }
-                        .clickable { onSelected(index); actions.play(index) }.testTag("desktop-queue-item-$index"),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .background(if (keyboardFocused && index == selectedIndex) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
-                            .padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .clickable { onSelected(index); actions.play(index) }.testTag("desktop-queue-item-$index"),
                     ) {
-                        if (currentTrack) Icon(Icons.Default.PlayArrow, null) else Text("${index + 1}", style = MaterialTheme.typography.labelSmall)
-                        Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
-                            Text(entry.track.taggedTitle ?: entry.track.filenameStem, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                            Text(entry.track.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                            if (currentTrack || keyboardSelected) {
-                                Text(
-                                    listOfNotNull(
-                                        "Current".takeIf { currentTrack },
-                                        "Selected".takeIf { keyboardSelected },
-                                    ).joinToString(" · "),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .background(if (keyboardFocused && index == selectedIndex) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (currentTrack) Icon(Icons.Default.PlayArrow, null) else Text("${index + 1}", style = MaterialTheme.typography.labelSmall)
+                            Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                                Text(entry.track.taggedTitle ?: entry.track.filenameStem, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                                Text(entry.track.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                if (currentTrack || keyboardSelected) {
+                                    Text(
+                                        listOfNotNull(
+                                            "Current".takeIf { currentTrack },
+                                            "Selected".takeIf { keyboardSelected },
+                                        ).joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
                             }
+                            val move by rememberUpdatedState(actions.move)
+                            Box(Modifier.size(36.dp).pointerInput(state.queue, index) {
+                                var dy = 0f
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { dy = 0f },
+                                    onDragCancel = { dy = 0f },
+                                    onDragEnd = {
+                                        val target = (index + (dy / 48.dp.toPx()).toInt()).coerceIn(0, state.queue.entries.lastIndex)
+                                        if (target != index) move(index, target - index)
+                                        dy = 0f
+                                    },
+                                ) { change, amount -> change.consume(); dy += amount.y }
+                            }, contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.DragHandle, "Drag to reorder item ${index + 1}")
+                            }
+                            IconButton(onClick = { actions.move(index, -1) }, enabled = index > 0, modifier = Modifier.testTag("desktop-queue-up-$index")) { Icon(Icons.Default.ArrowUpward, "Move up") }
+                            IconButton(onClick = { actions.move(index, 1) }, enabled = index < state.queue.entries.lastIndex, modifier = Modifier.testTag("desktop-queue-down-$index")) { Icon(Icons.Default.ArrowDownward, "Move down") }
+                            IconButton(onClick = { actions.remove(index) }, modifier = Modifier.testTag("desktop-queue-remove-$index")) { Icon(Icons.Default.Delete, "Remove") }
                         }
-                        val move by rememberUpdatedState(actions.move)
-                        Box(Modifier.size(36.dp).pointerInput(state.queue, index) {
-                            var dy = 0f
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { dy = 0f },
-                                onDragCancel = { dy = 0f },
-                                onDragEnd = {
-                                    val target = (index + (dy / 48.dp.toPx()).toInt()).coerceIn(0, state.queue.entries.lastIndex)
-                                    if (target != index) move(index, target - index)
-                                    dy = 0f
-                                },
-                            ) { change, amount -> change.consume(); dy += amount.y }
-                        }, contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.DragHandle, "Drag to reorder item ${index + 1}")
-                        }
-                        IconButton(onClick = { actions.move(index, -1) }, enabled = index > 0, modifier = Modifier.testTag("desktop-queue-up-$index")) { Icon(Icons.Default.ArrowUpward, "Move up") }
-                        IconButton(onClick = { actions.move(index, 1) }, enabled = index < state.queue.entries.lastIndex, modifier = Modifier.testTag("desktop-queue-down-$index")) { Icon(Icons.Default.ArrowDownward, "Move down") }
-                        IconButton(onClick = { actions.remove(index) }, modifier = Modifier.testTag("desktop-queue-remove-$index")) { Icon(Icons.Default.Delete, "Remove") }
                     }
                 }
             }
+            ListScrollbar(listState)
         }
     }
     if (confirmClear) {
