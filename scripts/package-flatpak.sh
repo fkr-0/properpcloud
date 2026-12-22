@@ -56,6 +56,7 @@ install -d \
 cp -a "$source_image/." "$build_dir/files/lib/properpcloud/"
 install -Dm755 "$root/packaging/flatpak/properpcloud" "$build_dir/files/bin/properpcloud"
 install -Dm755 "$root/packaging/flatpak/mpv-host" "$build_dir/files/bin/mpv"
+install -Dm755 "$root/packaging/flatpak/secret-tool-host" "$build_dir/files/bin/secret-tool"
 install -Dm644 \
   "$root/packaging/linux/dev.fkr.properpcloud.app.desktop" \
   "$build_dir/files/share/applications/dev.fkr.properpcloud.app.desktop"

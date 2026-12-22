@@ -16,6 +16,20 @@ class SecretServiceVaultTest {
     }
 
     @Test
+    fun `secret tool usage exit status still counts as available`() {
+        val root = Files.createTempDirectory("properpcloud-secret-tool-usage-")
+        try {
+            val executable = root.resolve("secret-tool")
+            executable.writeText("#!/bin/sh\nexit 2\n")
+            executable.toFile().setExecutable(true)
+
+            assertTrue(SecretServiceVault(executable.toString()).available())
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `store clears caller buffer after successful handoff`() {
         val root = Files.createTempDirectory("properpcloud-secret-tool-test-")
         try {

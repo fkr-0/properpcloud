@@ -16,7 +16,8 @@ class SecretServiceVault(
             .redirectOutput(ProcessBuilder.Redirect.DISCARD)
             .redirectError(ProcessBuilder.Redirect.DISCARD)
             .start()
-        waitFor(process, 3, "Secret Service availability check") == 0
+        // libsecret's secret-tool has no success path for --help: it prints usage and exits 2.
+        waitFor(process, 3, "Secret Service availability check") in USAGE_EXIT_CODES
     }.getOrDefault(false)
 
     fun store(key: String, secret: CharArray) {
@@ -31,7 +32,7 @@ class SecretServiceVault(
                 writer.write(secret)
                 writer.write("\n")
             }
-            check(waitFor(process, 15, "Secret Service store") == 0) { "Secret Service rejected the credential" }
+            check(waitFor(process, 60, "Secret Service store") == 0) { "Secret Service rejected the credential" }
         } finally {
             secret.fill('\u0000')
             process?.let(::terminateIfAlive)
@@ -95,6 +96,7 @@ class SecretServiceVault(
     }
 
     private companion object {
+        val USAGE_EXIT_CODES = setOf(0, 2)
         const val MAX_SECRET_BYTES = 64 * 1_024
         val KEY_PATTERN = Regex("[A-Za-z0-9._-]{1,128}")
     }

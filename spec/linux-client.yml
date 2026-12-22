@@ -71,7 +71,7 @@ linux_client:
         - first-class video playback
         - subtitle selection
         - chapter navigation
-      host_runtime: AppImage uses host mpv; Flatpak uses the validated host mpv bridge; mpv is not bundled
+      host_runtime: AppImage uses host mpv; Flatpak uses validated host mpv and secret-tool bridges; neither tool is bundled
     persistence: SQLite JDBC with WAL settings, queue/progress tables, persisted search preferences, and optional bounded playback history
     secrets: bounded asynchronous freedesktop Secret Service lookup through secret-tool with no plaintext fallback
     media_integration: MPRIS root/player interfaces over session D-Bus, capability-gated system tray controls/track-change notifications, plus logind PrepareForSleep over the system bus

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-22
+
+### Fixed
+
+- The Flatpak can store and restore the pCloud session again: the runtime ships no `secret-tool`, so it is now reached on the host through an argument-restricted bridge.
+- A saved session is no longer reported as unavailable at startup because `secret-tool --help` exits with status 2.
+
 ## [0.5.3] - 2026-12-22
 
 ### Fixed
@@ -1192,7 +1199,8 @@ First testing release for the 0.4 minor line, consolidating the unpublished 0.3.
 - Live pCloud OAuth, folder UI, persisted queue/progress, and production playback flows
   are intentionally scheduled for `0.1.0`.
 
-[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.5.4...HEAD
+[0.5.4]: https://github.com/fkr-0/properpcloud/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/fkr-0/properpcloud/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/fkr-0/properpcloud/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/fkr-0/properpcloud/compare/v0.5.0...v0.5.1

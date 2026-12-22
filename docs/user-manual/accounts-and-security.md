@@ -36,6 +36,8 @@ Disconnect removes the locally stored session. On Android, the current source fa
 
 ## Linux Secret Service diagnostics
 
+The Flatpak and AppImage use the host's `secret-tool` (libsecret), so it must be installed. Credentials are written to the default keyring collection; if that collection is locked, the desktop prompts for its password, which can differ from your login password.
+
 ```bash
 secret-tool lookup service properpcloud key pcloud-session >/dev/null
 echo $?
