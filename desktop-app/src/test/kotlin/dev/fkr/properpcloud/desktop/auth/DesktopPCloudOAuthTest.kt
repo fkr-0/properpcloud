@@ -38,6 +38,10 @@ class DesktopPCloudOAuthTest {
             "eapi.pcloud.com",
             DesktopPCloudOAuth.parseCallback("access_token=t&uid=7&state=expected&locationid=2", "expected")?.apiHost,
         )
+        // The user id is informational: `userid` is accepted, and absence falls back to 0.
+        assertEquals(9L, DesktopPCloudOAuth.parseCallback("access_token=t&userid=9&state=expected&hostname=api.pcloud.com", "expected")?.userId)
+        assertEquals(0L, DesktopPCloudOAuth.parseCallback("access_token=t&state=expected&hostname=api.pcloud.com", "expected")?.userId)
+        assertEquals("invalid-uid", DesktopPCloudOAuth.parseCallbackDetailed("access_token=t&uid=abc&state=expected&hostname=api.pcloud.com", "expected").second)
         // Missing state is never accepted.
         assertNull(DesktopPCloudOAuth.parseCallback("access_token=t&uid=7&hostname=api.pcloud.com", "expected"))
     }

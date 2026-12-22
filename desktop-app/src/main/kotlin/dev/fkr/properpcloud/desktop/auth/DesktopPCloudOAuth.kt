@@ -115,7 +115,7 @@ internal class DesktopPCloudOAuth(
                     val parts = entry.split('=', limit = 2)
                     val key = URLDecoder.decode(parts[0], Charsets.UTF_8)
                     val value = URLDecoder.decode(parts.getOrElse(1) { "" }, Charsets.UTF_8)
-                    if (fields.put(key, value) != null && key in setOf("state", "access_token", "hostname", "uid")) {
+                    if (fields.put(key, value) != null && key in setOf("state", "access_token", "hostname", "uid", "userid")) {
                         return null to "duplicate-$key"
                     }
                 }
@@ -140,7 +140,10 @@ internal class DesktopPCloudOAuth(
             val apiHost = host ?: locationHost ?: return null to "missing-hostname-and-locationid"
             if (apiHost !in allowedPCloudApiHosts) return null to "unexpected-hostname"
             if (locationHost != null && locationHost != apiHost) return null to "hostname-locationid-mismatch"
-            val uid = fields["uid"]?.toLongOrNull() ?: return null to "missing-or-invalid-uid"
+            // The user id is informational only (never used to authorize a request); pCloud names it
+            // `uid` or `userid` depending on the endpoint, so accept either and tolerate absence.
+            val rawUid = fields["uid"] ?: fields["userid"]
+            val uid = if (rawUid == null) 0L else rawUid.toLongOrNull()?.takeIf { it >= 0 } ?: return null to "invalid-uid"
             return runCatching { PCloudSession(token, apiHost, uid) }
                 .fold({ it to null }, { null to "invalid-session" })
         }

@@ -1,0 +1,15 @@
+version: 0.5.3
+tag: v0.5.3
+status: candidate
+date: 2026-12-22
+base_release: v0.5.2
+objective: Fix desktop pCloud sign-in rejecting live callbacks that carry no uid (diagnosed as missing-or-invalid-uid by v0.5.2).
+verification:
+  - Docker-backed desktop-app tests passed, including userid alias, absent uid and invalid uid cases.
+  - Exact-tag CI verification remains required before claiming publication.
+known_limits:
+  - Live provider and packaged browser sign-in remain unverified until confirmed on a real account.
+  - Previously published tags are immutable.
+publication:
+  intended_tag: v0.5.3
+  policy: annotated immutable tag
