@@ -55,6 +55,8 @@ compose.desktop {
     application {
         mainClass = "dev.fkr.properpcloud.desktop.MainKt"
         nativeDistributions {
+            // Preserve the bundled JRE fonts used by existing desktop packages.
+            stripJreFonts = false
             targetFormats(TargetFormat.Deb, TargetFormat.Rpm)
             modules("java.sql", "jdk.security.auth", "jdk.httpserver")
             packageName = "properpcloud"

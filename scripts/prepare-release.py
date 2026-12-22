@@ -120,6 +120,7 @@ def main() -> int:
         },
         "toolchain_image_id": image_id,
         "compile_sdk": 37,
+        "compile_sdk_minor": 1,
         "target_sdk": 36,
         "distribution_note": (
             "Installable evaluation APK signed by an externally supplied stable release authority; "

@@ -125,7 +125,7 @@ See [`SECURITY.md`](SECURITY.md), [`docs/privacy.md`](docs/privacy.md), and [`TH
 
 ## Build and verification
 
-The pinned container supplies Eclipse Temurin 21, Gradle 9.9.1, Android Gradle Plugin 9.5.2, compile SDK 37, target SDK 36, and build tools 37.0.0. Portable modules emit JVM 17-compatible bytecode.
+The pinned container supplies Eclipse Temurin 21, Gradle 9.9.3, Android Gradle Plugin 9.5.2, compile SDK 37.1, target SDK 36, and build tools 37.0.0. Portable modules emit JVM 17-compatible bytecode.
 
 ```bash
 make image                # build the pinned toolchain image

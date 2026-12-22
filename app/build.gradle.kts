@@ -72,7 +72,11 @@ fun androidVersionCode(version: String): Int {
 
 android {
     namespace = "dev.fkr.properpcloud.app"
-    compileSdk = libs.versions.compile.sdk.get().toInt()
+    compileSdk {
+        version = release(libs.versions.compile.sdk.get().toInt()) {
+            minorApiLevel = libs.versions.compile.minor.sdk.get().toInt()
+        }
+    }
     buildToolsVersion = libs.versions.build.tools.get()
 
     signingConfigs {
