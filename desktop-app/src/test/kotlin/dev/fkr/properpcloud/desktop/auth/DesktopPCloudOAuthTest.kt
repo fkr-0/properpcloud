@@ -29,6 +29,32 @@ class DesktopPCloudOAuthTest {
     }
 
     @Test
+    fun toleratesHarmlessVariationsButNeverWeakensStateOrHostChecks() {
+        // Missing locationid: hostname alone decides the region; stray separators are ignored.
+        val noLocation = "&access_token=t&token_type=Bearer&uid=7&state=expected&hostname=api.pcloud.com&"
+        assertEquals("api.pcloud.com", DesktopPCloudOAuth.parseCallback(noLocation, "expected")?.apiHost)
+        // Missing hostname: locationid decides.
+        assertEquals(
+            "eapi.pcloud.com",
+            DesktopPCloudOAuth.parseCallback("access_token=t&uid=7&state=expected&locationid=2", "expected")?.apiHost,
+        )
+        // Missing state is never accepted.
+        assertNull(DesktopPCloudOAuth.parseCallback("access_token=t&uid=7&hostname=api.pcloud.com", "expected"))
+    }
+
+    @Test
+    fun failureReasonsNameTheCheckButNeverTheValues() {
+        fun reason(fragment: String) = DesktopPCloudOAuth.parseCallbackDetailed(fragment, "expected").second
+        assertEquals("state-mismatch", reason(fragment("wrong")))
+        assertEquals("missing-state", reason("access_token=secret-token&uid=1&hostname=api.pcloud.com"))
+        assertEquals("unexpected-hostname", reason(fragment("expected", "example.invalid")))
+        assertEquals("hostname-locationid-mismatch", reason(fragment("expected", "api.pcloud.com")))
+        assertEquals("provider-error-access_denied", reason("error=access_denied&state=expected"))
+        assertEquals("missing-access_token", reason("state=expected&uid=1&hostname=api.pcloud.com"))
+        assertFalse(reason("access_token=secret-token&uid=1&state=nope&hostname=api.pcloud.com")!!.contains("secret-token"))
+    }
+
+    @Test
     fun loopbackAcceptsOnlyMatchingCallbackAndReturnsBearerSession() = runBlocking {
         var callback: URI? = null
         val client = HttpClient.newHttpClient()

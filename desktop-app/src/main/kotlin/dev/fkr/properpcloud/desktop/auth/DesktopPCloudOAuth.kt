@@ -3,6 +3,7 @@ package dev.fkr.properpcloud.desktop.auth
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import dev.fkr.properpcloud.source.pcloud.PCloudSession
+import dev.fkr.properpcloud.source.pcloud.allowedPCloudApiHosts
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeout
 import java.awt.Desktop
@@ -51,13 +52,14 @@ internal class DesktopPCloudOAuth(
                         exchange.requestHeaders.getFirst("Content-Type") == "text/plain;charset=UTF-8"
                     ) {
                         val bytes = exchange.requestBody.readNBytes(8193)
-                        val session = try {
-                            if (bytes.size > 8192) null else parseCallback(bytes.toString(Charsets.UTF_8), state)
+                        val (session, failure) = try {
+                            if (bytes.size > 8192) null to "callback-too-large"
+                            else parseCallbackDetailed(bytes.toString(Charsets.UTF_8), state)
                         } finally {
                             bytes.fill(0)
                         }
                         if (session == null || result.isCompleted) {
-                            exchange.reply(400, "Invalid or expired callback.")
+                            exchange.reply(400, "Invalid or expired callback (${failure ?: "already-completed"}). Return to properpcloud and try again.")
                         } else {
                             // Reply before waking the awaiting coroutine, which closes the listener.
                             exchange.reply(200, "Signed in. Return to properpcloud.")
@@ -98,28 +100,50 @@ internal class DesktopPCloudOAuth(
                 "&response_type=token&redirect_uri=${enc(redirect)}&state=${enc(state)}")
         }
 
-        internal fun parseCallback(fragment: String, expectedState: String): PCloudSession? = runCatching {
+        internal fun parseCallback(fragment: String, expectedState: String): PCloudSession? =
+            parseCallbackDetailed(fragment, expectedState).first
+
+        /**
+         * Returns the session, or a secret-free failure reason (a fixed code, never a value) that is
+         * safe to show on the loopback page and to put in a bug report.
+         */
+        internal fun parseCallbackDetailed(fragment: String, expectedState: String): Pair<PCloudSession?, String?> {
             val fields = mutableMapOf<String, String>()
-            for (entry in fragment.removePrefix("#").split('&')) {
-                val parts = entry.split('=', limit = 2)
-                require(parts.size == 2)
-                val key = URLDecoder.decode(parts[0], Charsets.UTF_8)
-                require(fields.put(key, URLDecoder.decode(parts[1], Charsets.UTF_8)) == null)
+            try {
+                for (entry in fragment.removePrefix("#").split('&')) {
+                    if (entry.isEmpty()) continue
+                    val parts = entry.split('=', limit = 2)
+                    val key = URLDecoder.decode(parts[0], Charsets.UTF_8)
+                    val value = URLDecoder.decode(parts.getOrElse(1) { "" }, Charsets.UTF_8)
+                    if (fields.put(key, value) != null && key in setOf("state", "access_token", "hostname", "uid")) {
+                        return null to "duplicate-$key"
+                    }
+                }
+            } catch (_: IllegalArgumentException) {
+                return null to "malformed-encoding"
             }
-            val state = fields.getValue("state")
-            require(MessageDigest.isEqual(state.toByteArray(Charsets.UTF_8), expectedState.toByteArray(Charsets.UTF_8)))
-            require("error" !in fields)
-            require(fields.getValue("token_type").equals("bearer", ignoreCase = true))
-            val host = fields.getValue("hostname")
-            require(when (fields.getValue("locationid")) {
-                "1" -> host == "api.pcloud.com"
-                "2" -> host == "eapi.pcloud.com"
-                else -> false
-            })
-            val token = fields.getValue("access_token")
-            require(token.length in 1..512 && token.none { it.isWhitespace() || it.isISOControl() })
-            PCloudSession(token, host, fields.getValue("uid").toLong())
-        }.getOrNull()
+            if ("error" in fields) return null to "provider-error-${fields["error"].orEmpty().filter { it.isLetterOrDigit() || it == '_' }.take(40)}"
+            val state = fields["state"] ?: return null to "missing-state"
+            if (!MessageDigest.isEqual(state.toByteArray(Charsets.UTF_8), expectedState.toByteArray(Charsets.UTF_8))) {
+                return null to "state-mismatch"
+            }
+            val token = fields["access_token"] ?: return null to "missing-access_token"
+            if (token.length !in 1..512 || token.any { it.isWhitespace() || it.isISOControl() }) return null to "invalid-access_token"
+            fields["token_type"]?.let { if (!it.equals("bearer", ignoreCase = true)) return null to "unsupported-token_type" }
+            val host = fields["hostname"]?.lowercase()
+            val locationHost = when (fields["locationid"]) {
+                null -> null
+                "1" -> "api.pcloud.com"
+                "2" -> "eapi.pcloud.com"
+                else -> return null to "unknown-locationid"
+            }
+            val apiHost = host ?: locationHost ?: return null to "missing-hostname-and-locationid"
+            if (apiHost !in allowedPCloudApiHosts) return null to "unexpected-hostname"
+            if (locationHost != null && locationHost != apiHost) return null to "hostname-locationid-mismatch"
+            val uid = fields["uid"]?.toLongOrNull() ?: return null to "missing-or-invalid-uid"
+            return runCatching { PCloudSession(token, apiHost, uid) }
+                .fold({ it to null }, { null to "invalid-session" })
+        }
 
         private fun nonce(): String = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(ByteArray(32).also { SecureRandom().nextBytes(it) })
