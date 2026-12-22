@@ -6,6 +6,8 @@ enum class ShareMode { LINK, FILE }
 
 /** One-shot request for the Activity to open the Android share sheet. */
 sealed interface ShareRequest {
-    data class Link(val title: String, val url: String) : ShareRequest
-    data class Media(val title: String, val file: File, val mimeType: String) : ShareRequest
+    val title: String
+
+    data class Link(override val title: String, val url: String) : ShareRequest
+    data class Media(override val title: String, val file: File, val mimeType: String) : ShareRequest
 }
