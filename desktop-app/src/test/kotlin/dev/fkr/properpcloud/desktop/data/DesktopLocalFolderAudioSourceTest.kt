@@ -49,7 +49,7 @@ class DesktopLocalFolderAudioSourceTest {
 
         val track = rootNodes.filterIsInstance<AudioTrack>().first()
         val stream = source.resolveStream(track.id)
-        assertTrue(stream.url.startsWith("file:"))
+        assertTrue(stream.url.startsWith("file:///"))
         assertEquals(File(root, track.name).canonicalFile, File(URI(stream.url)).canonicalFile)
         assertEquals(null, stream.expiresAtEpochMillis)
 

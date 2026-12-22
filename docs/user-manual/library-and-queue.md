@@ -18,7 +18,7 @@ Alternative sort keys include tagged title and modified time.
 | Action | Result |
 | --- | --- |
 | Play now / Replace | Replaces the queue with the selected track or folder snapshot and starts at the first entry. |
-| Play next | Inserts entries immediately after the current track. |
+| Play next (desktop: Play after current) | Inserts entries immediately after the current track. |
 | Append | Adds entries to the queue tail. |
 | Remove | Deletes one queue entry without deleting the provider file. |
 | Move | Reorders the snapshot while preserving the current media identity. |
@@ -31,6 +31,16 @@ By default, duplicate stable source/node identities collapse to their first occu
 - **Recursive** traverses descendant folders breadth-first, applies deterministic sorting within each folder, and records inaccessible folders as omissions.
 
 Queue assembly is cancellable and bounded. A partial result is explicit; permission or network failures are not silently presented as a complete folder.
+
+## Desktop row actions and lazy folders
+
+Every track and folder row has a play button (replaces the queue), an add-to-queue button and a menu. Right-clicking the row opens the same menu, which also offers **Play after current**.
+
+On the desktop, playing or queueing a folder lists only that folder: its tracks are queued, followed by one folder item per subfolder. A folder item is opened when playback reaches it (or when you click it) and is replaced by its own tracks and subfolders. Empty folders are dropped on the way. A folder that cannot be listed stays queued, and playback stops after 64 folders in a row without audio. **Add all subfolders now** in the folder's menu scans the whole tree immediately instead.
+
+## Desktop downloads
+
+**Download…** in the row menu asks for a target directory and copies the file, or the folder with its subfolders, into it. Existing files are never overwritten and are reported as already there. Downloads stop at 32 folder levels or 10,000 folders, and **Cancel download** keeps the files already finished. The Flatpak uses the desktop's file chooser, which grants access to the chosen directory only.
 
 ## Desktop keyboard navigation
 

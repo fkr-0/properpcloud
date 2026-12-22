@@ -14,6 +14,36 @@ class QueueModelTest {
     private val nested = AudioFolder(sourceId, NodeId("nested"), folder.id, "Nested")
 
     @Test
+    fun expandingAFolderEntryReplacesItInPlaceAndSkipsAlreadyQueuedEntries() {
+        val queue = PlaybackQueue(
+            entries = listOf(entry("1.mp3"), QueueEntry.folder(folder), entry("4.mp3")), currentIndex = 1,
+        )
+        val contents = listOf(entry("1.mp3"), entry("2.mp3"), QueueEntry.folder(folder), QueueEntry.folder(nested))
+
+        val forward = QueueReducer.expandCurrentFolder(queue, contents)
+        assertFalse(forward.exhausted)
+        assertEquals(listOf("1.mp3", "2.mp3", "Nested", "4.mp3"), forward.queue.entries.map { it.track.name })
+        assertEquals("2.mp3", forward.queue.current?.track?.name)
+
+        val backward = QueueReducer.expandCurrentFolder(queue, contents, backward = true)
+        assertEquals("Nested", backward.queue.current?.track?.name)
+    }
+
+    @Test
+    fun emptyFolderEntriesAreDroppedAndReportTheEndOfTheQueue() {
+        val trailing = PlaybackQueue(entries = listOf(entry("1.mp3"), QueueEntry.folder(folder)), currentIndex = 1)
+        val end = QueueReducer.expandCurrentFolder(trailing, emptyList())
+        assertTrue(end.exhausted)
+        assertEquals(listOf("1.mp3"), end.queue.entries.map { it.track.name })
+        assertEquals(0, end.queue.currentIndex)
+
+        val only = PlaybackQueue(entries = listOf(QueueEntry.folder(folder)), currentIndex = 0)
+        val empty = QueueReducer.expandCurrentFolder(only, emptyList())
+        assertTrue(empty.exhausted)
+        assertEquals(-1, empty.queue.currentIndex)
+    }
+
+    @Test
     fun emptyReplacementPreservesExistingQueue() {
         val previous = PlaybackQueue(entries = listOf(entry("1.mp3")), currentIndex = 0)
         assertSame(previous, QueueReducer.apply(previous, QueueOperation.REPLACE, emptyList()))

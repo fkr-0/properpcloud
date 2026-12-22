@@ -1,5 +1,14 @@
 package dev.fkr.properpcloud.desktop
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.LightDefaultContextMenuRepresentation
+import androidx.compose.foundation.DarkDefaultContextMenuRepresentation
+import androidx.compose.foundation.LocalContextMenuRepresentation
+import dev.fkr.properpcloud.core.model.PlaybackProgress
+import androidx.compose.material.icons.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.foundation.ContextMenuItem
+import androidx.compose.foundation.ContextMenuArea
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -258,6 +267,9 @@ fun DesktopApp(
     val highContrast = System.getenv("PROPERPCLOUD_HIGH_CONTRAST") == "1" ||
         System.getenv("GTK_THEME").orEmpty().contains("HighContrast", ignoreCase = true)
     MaterialTheme(colorScheme = desktopColorScheme(dark, highContrast)) {
+        CompositionLocalProvider(
+            LocalContextMenuRepresentation provides if (dark) DarkDefaultContextMenuRepresentation else LightDefaultContextMenuRepresentation,
+        ) {
         Scaffold(
             modifier = Modifier.fillMaxSize().pointerInput(backNavigation) {
                 awaitPointerEventScope {
@@ -299,12 +311,12 @@ fun DesktopApp(
                             LibraryKeyboardOperation.OPEN_OR_PLAY -> controller.open(node)
                             LibraryKeyboardOperation.APPEND -> when (node) {
                                 is AudioTrack -> controller.enqueue(node)
-                                is AudioFolder -> controller.enqueueFolder(node, recursive = true, QueueOperation.APPEND)
+                                is AudioFolder -> controller.queueFolder(node, QueueOperation.APPEND)
                                 is LibraryFile -> controller.inspect(node)
                             }
                             LibraryKeyboardOperation.PLAY_REPLACE -> when (node) {
                                 is AudioTrack -> controller.play(node)
-                                is AudioFolder -> controller.enqueueFolder(node, recursive = true, QueueOperation.REPLACE)
+                                is AudioFolder -> controller.queueFolder(node, QueueOperation.REPLACE)
                                 is LibraryFile -> controller.inspect(node)
                             }
                             LibraryKeyboardOperation.INSPECT -> controller.inspect(node)
@@ -417,6 +429,7 @@ fun DesktopApp(
                 onPreset = { keyBindings = controller.keyBindingsStore.selectPreset(it) },
                 onDismiss = { keyboardHelp = false },
             )
+        }
         }
     }
 }
@@ -996,6 +1009,33 @@ private fun NavigationPane(state: DesktopUiState, controller: DesktopController,
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+private data class LibraryAction(val label: String, val run: () -> Unit)
+
+/** One list behind both the row's menu button and its right-click menu. */
+private fun libraryActions(node: MediaNode, progress: PlaybackProgress?, controller: DesktopController) = buildList {
+    when (node) {
+        is AudioTrack -> {
+            if (progress != null && !progress.completed && progress.positionMillis > 0) {
+                add(LibraryAction("Resume at ${formatDuration(progress.positionMillis)}") { controller.play(node) })
+            }
+            add(LibraryAction("Play (replace queue)") { controller.play(node) })
+            add(LibraryAction("Play after current") { controller.enqueue(node, QueueOperation.PLAY_NEXT) })
+            add(LibraryAction("Add to queue") { controller.enqueue(node) })
+        }
+        is AudioFolder -> {
+            add(LibraryAction("Open") { controller.open(node) })
+            add(LibraryAction("Play (replace queue)") { controller.queueFolder(node, QueueOperation.REPLACE) })
+            add(LibraryAction("Play after current") { controller.queueFolder(node, QueueOperation.PLAY_NEXT) })
+            add(LibraryAction("Add to queue") { controller.queueFolder(node, QueueOperation.APPEND) })
+            add(LibraryAction("Play only this folder's tracks") { controller.enqueueFolder(node, false, QueueOperation.REPLACE) })
+            add(LibraryAction("Add all subfolders now") { controller.enqueueFolder(node, true, QueueOperation.APPEND) })
+        }
+        is LibraryFile -> Unit
+    }
+    add(LibraryAction("Download…") { controller.download(node) })
+    add(LibraryAction("Inspect") { controller.inspect(node) })
+}
+
 @Composable
 private fun LibraryPane(
     state: DesktopUiState,
@@ -1015,10 +1055,11 @@ private fun LibraryPane(
                 Text(state.currentFolder?.name ?: "Library", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
             }
             state.currentFolder?.let { folder ->
-                FilledTonalButton(onClick = { controller.enqueueFolder(folder, recursive = true, QueueOperation.REPLACE) }) {
+                FilledTonalButton(onClick = { controller.queueFolder(folder, QueueOperation.REPLACE) }) {
                     Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Play folder")
                 }
             }
+            if (state.downloading) TextButton(onClick = controller::cancelDownload) { Text("Cancel download") }
             Box {
                 OutlinedButton(onClick = { sortMenu = true }) { Text("Sort: ${desktopSortLabel(state.sortKey)}") }
                 DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
@@ -1081,6 +1122,8 @@ private fun LibraryPane(
                     val currentTrack = state.queue.current?.track
                     val isCurrentTrack = node is AudioTrack && currentTrack?.sourceId == node.sourceId && currentTrack.id == node.id
                     val progress = if (node is AudioTrack) state.progressByNodeId[node.id] else null
+                    val actions = libraryActions(node, progress, controller)
+                    ContextMenuArea(items = { actions.map { ContextMenuItem(it.label, it.run) } }) {
                     ElevatedCard(
                         modifier = Modifier.fillMaxWidth()
                             .semantics {
@@ -1152,30 +1195,32 @@ private fun LibraryPane(
                                     Text("Selected", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                                 }
                             }
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Default.QueueMusic, "Actions") }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                when (node) {
-                                    is AudioTrack -> {
-                                        if (progress != null && !progress.completed && progress.positionMillis > 0) {
-                                            DropdownMenuItem(
-                                                { Text("Resume at ${formatDuration(progress.positionMillis)}") },
-                                                onClick = { menu = false; controller.play(node) },
-                                            )
-                                        }
-                                        DropdownMenuItem({ Text("Play now") }, onClick = { menu = false; controller.play(node) })
-                                        DropdownMenuItem({ Text("Play next") }, onClick = { menu = false; controller.enqueue(node, QueueOperation.PLAY_NEXT) })
-                                        DropdownMenuItem({ Text("Append") }, onClick = { menu = false; controller.enqueue(node) })
+                            if (node !is LibraryFile) {
+                                IconButton(onClick = {
+                                    when (node) {
+                                        is AudioTrack -> controller.play(node)
+                                        is AudioFolder -> controller.queueFolder(node, QueueOperation.REPLACE)
+                                        is LibraryFile -> Unit
                                     }
-                                    is AudioFolder -> {
-                                        DropdownMenuItem({ Text("Open") }, onClick = { menu = false; controller.open(node) })
-                                        DropdownMenuItem({ Text("Play direct children") }, onClick = { menu = false; controller.enqueueFolder(node, false, QueueOperation.REPLACE) })
-                                        DropdownMenuItem({ Text("Append subtree") }, onClick = { menu = false; controller.enqueueFolder(node, true, QueueOperation.APPEND) })
+                                }) { Icon(Icons.Default.PlayArrow, "Play ${node.name} (replaces queue)") }
+                                IconButton(onClick = {
+                                    when (node) {
+                                        is AudioTrack -> controller.enqueue(node)
+                                        is AudioFolder -> controller.queueFolder(node, QueueOperation.APPEND)
+                                        is LibraryFile -> Unit
                                     }
-                                    is LibraryFile -> Unit
+                                }) { Icon(Icons.Default.PlaylistAdd, "Add ${node.name} to queue") }
+                            }
+                            Box {
+                                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Actions for ${node.name}") }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    actions.forEach { action ->
+                                        DropdownMenuItem({ Text(action.label) }, onClick = { menu = false; action.run() })
+                                    }
                                 }
-                                DropdownMenuItem({ Text("Inspect") }, onClick = { menu = false; controller.inspect(node) })
                             }
                         }
+                    }
                     }
                 }
             }

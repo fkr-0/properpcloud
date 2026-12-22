@@ -51,6 +51,7 @@ import dev.fkr.properpcloud.desktop.metadata.DesktopLocalFolderBinding
 import dev.fkr.properpcloud.desktop.mpris.MprisActions
 import dev.fkr.properpcloud.desktop.mpris.MprisService
 import dev.fkr.properpcloud.desktop.mpris.MprisSnapshot
+import dev.fkr.properpcloud.desktop.platform.DownloadFolderSelector
 import dev.fkr.properpcloud.desktop.platform.LocalFolderSelection
 import dev.fkr.properpcloud.desktop.platform.LocalFolderSelector
 import dev.fkr.properpcloud.desktop.platform.LogindSleepMonitor
@@ -170,6 +171,7 @@ data class DesktopUiState(
     val sleepTimerEndsAtEpochMillis: Long? = null,
     val status: String = "",
     val busy: Boolean = false,
+    val downloading: Boolean = false,
     val inspection: Map<String, String> = emptyMap(),
     val localWorkbench: DesktopLocalWorkbenchUiState = DesktopLocalWorkbenchUiState(),
     val requestAttention: Long = 0,
@@ -179,6 +181,7 @@ class DesktopController(
     private val paths: XdgPaths = XdgPaths.resolve().create(),
     private val sessionRevoker: PCloudSessionRevoker = PCloudSessionRevoker(),
     private val localFolderSelector: LocalFolderSelector = NativeLocalFolderSelector(),
+    private val downloadFolderSelector: LocalFolderSelector = DownloadFolderSelector(),
     private val localBindingFactory: (File, Boolean) -> DesktopLocalFolderBinding = { file, recursive ->
         DesktopLocalFolderBinding.createSelected(file, recursive)
     },
@@ -227,6 +230,8 @@ class DesktopController(
     private var searchJob: Job? = null
     private val folderQueueRequest = java.util.concurrent.atomic.AtomicLong()
     private var folderQueueJob: Job? = null
+    private val downloadLock = Any()
+    private var downloadJob: Job? = null
     private val queueMutationLock = Any()
     private var sleepTimerJob: Job? = null
     private var completionHandledFor: String? = null
@@ -1038,7 +1043,16 @@ class DesktopController(
         }
     }
 
-    fun enqueueFolder(folder: AudioFolder, recursive: Boolean = true, operation: QueueOperation): Job =
+    /** Queues a folder one level deep; its subfolders are listed only when playback reaches them. */
+    fun queueFolder(folder: AudioFolder, operation: QueueOperation): Job =
+        enqueueFolder(folder, recursive = false, operation = operation, keepSubfolders = true)
+
+    fun enqueueFolder(
+        folder: AudioFolder,
+        recursive: Boolean = true,
+        operation: QueueOperation,
+        keepSubfolders: Boolean = false,
+    ): Job =
         synchronized(queueMutationLock) {
         val request = folderQueueRequest.incrementAndGet()
         folderQueueJob?.cancel()
@@ -1051,7 +1065,7 @@ class DesktopController(
                 requireNotNull(selectedSource) { "Folder source unavailable" }
                 val result = FolderQueueAssembler(
                     selectedSource, TrackSortPolicy(listOf(initial.sortKey, TrackSortKey.NATURAL_FILENAME)),
-                ).build(folder.id, recursive)
+                ).build(folder.id, recursive, keepSubfolders)
                 currentCoroutineContext().ensureActive()
                 val committed = synchronized(queueMutationLock) {
                     if (request != folderQueueRequest.get()) return@synchronized null
@@ -1070,7 +1084,9 @@ class DesktopController(
                             result.isPartial -> "Folder scan incomplete; queue preserved. Retry."
                             result.entries.isEmpty() -> "No playable audio found; queue preserved."
                             queue === current.queue -> "All resolved tracks are already queued."
-                            else -> "Resolved ${result.entries.size} tracks."
+                            result.entries.none { it.isFolder } -> "Resolved ${result.entries.size} tracks."
+                            else -> "Resolved ${result.entries.count { !it.isFolder }} tracks and " +
+                                "${result.entries.count { it.isFolder }} folders."
                         },
                     )
                     if (queue !== current.queue) queue else null
@@ -1090,6 +1106,45 @@ class DesktopController(
         }
         folderQueueJob = job
         job
+    }
+
+    /** Asks for a target directory, then copies the file, or the folder's subtree, into it. */
+    fun download(node: MediaNode): Job = synchronized(downloadLock) {
+        downloadJob?.takeIf { it.isActive }?.let {
+            mutableState.value = mutableState.value.copy(status = "A download is already running.")
+            return@synchronized it
+        }
+        val nodeSource = sources[node.sourceId]
+        scope.launch {
+            try {
+                requireNotNull(nodeSource) { "source unavailable" }
+                val selection = withContext(Dispatchers.IO) { downloadFolderSelector.selectDirectory() }
+                val directory = when (selection) {
+                    is LocalFolderSelection.Selected -> selection.directory
+                    is LocalFolderSelection.Unavailable -> {
+                        mutableState.value = mutableState.value.copy(status = selection.reason)
+                        return@launch
+                    }
+                    LocalFolderSelection.Cancelled -> return@launch
+                }
+                mutableState.value = mutableState.value.copy(downloading = true, status = "Downloading ${node.name}…")
+                val result = MediaDownloader(nodeSource).download(node, directory.toPath()) { saved ->
+                    mutableState.value = mutableState.value.copy(status = "Downloading ${node.name}… $saved saved")
+                }
+                mutableState.value = mutableState.value.copy(status = result.summary(node.name))
+            } catch (cancelled: CancellationException) {
+                mutableState.value = mutableState.value.copy(status = "Download cancelled; finished files were kept.")
+                throw cancelled
+            } catch (_: Exception) {
+                mutableState.value = mutableState.value.copy(status = "Could not download ${node.name}.")
+            } finally {
+                mutableState.update { it.copy(downloading = false) }
+            }
+        }.also { downloadJob = it }
+    }
+
+    fun cancelDownload() {
+        downloadJob?.cancel()
     }
 
     fun play(track: AudioTrack) = scope.launch {
@@ -1274,7 +1329,7 @@ class DesktopController(
 
     fun previous() = scope.launch {
         val queue = mutableState.value.queue
-        if (queue.currentIndex > 0) { updateQueue(QueueReducer.select(queue, queue.currentIndex - 1)); playCurrent() }
+        if (queue.currentIndex > 0) { updateQueue(QueueReducer.select(queue, queue.currentIndex - 1)); playCurrent(backward = true) }
     }
 
     fun revealContainingFolder() = scope.launch {
@@ -1345,8 +1400,13 @@ class DesktopController(
         resetRetryBudget: Boolean = true,
         play: Boolean = true,
         resumeOverrideMillis: Long? = null,
+        backward: Boolean = false,
     ) {
-        val track = mutableState.value.queue.current?.track ?: return
+        val expanded = mutableState.value.queue.current?.isFolder == true
+        if (expanded && !expandCurrentFolders(backward)) return
+        // A position meant for the folder entry says nothing about the track found inside it.
+        val resumeMillis = if (expanded) resumeOverrideMillis?.let { 0L } else resumeOverrideMillis
+        val track = mutableState.value.queue.current?.takeUnless { it.isFolder }?.track ?: return
         val sourceForTrack = sourceFor(track)
         val mediaId = MediaIdentity.encode(track.sourceId, track.id)
         val requestGeneration = ++playbackRequestGeneration
@@ -1355,7 +1415,7 @@ class DesktopController(
             streamRefreshJob?.cancel()
             streamRetryGate.reset(mediaId)
         }
-        val progress = resumeOverrideMillis ?: repository.loadProgress(track.sourceId, track.id)?.let {
+        val progress = resumeMillis ?: repository.loadProgress(track.sourceId, track.id)?.let {
             ResumePolicy().resumePositionMillis(it, System.currentTimeMillis(), track.durationMillis ?: it.durationMillis)
         } ?: 0
         val tabSettings = mutableState.value.audioTabs.active
@@ -1398,6 +1458,45 @@ class DesktopController(
             mutableState.value = mutableState.value.copy(playbackLoading = false)
         }
         updateMpris()
+    }
+
+    /**
+     * Lists queued folders, one level at a time, until the current entry is a track. Returns false
+     * when there is nothing to load: the queue ran out, a listing failed (the folder stays queued),
+     * newer user intent replaced this request, or too many folders in a row held no audio.
+     */
+    private suspend fun expandCurrentFolders(backward: Boolean): Boolean {
+        var generation = playbackRequestGeneration
+        repeat(MAX_FOLDERS_PER_ADVANCE) {
+            val entry = mutableState.value.queue.current ?: return false
+            if (!entry.isFolder) return true
+            val name = entry.track.name
+            val folderSource = sources[entry.track.sourceId]
+                ?: return stopAtFolder("The source of $name is not connected; it stays queued.")
+            mutableState.value = mutableState.value.copy(status = "Opening $name…", playbackLoading = true)
+            val level = FolderQueueAssembler(
+                folderSource, TrackSortPolicy(listOf(mutableState.value.sortKey, TrackSortKey.NATURAL_FILENAME)),
+            ).build(entry.track.id, recursive = false, keepSubfolders = true)
+            val exhausted = synchronized(queueMutationLock) {
+                val queue = mutableState.value.queue
+                if (closing.get() || generation != playbackRequestGeneration || queue.current != entry) return false
+                if (level.isPartial) return@synchronized null
+                val result = QueueReducer.expandCurrentFolder(queue, level.entries, backward)
+                updateQueue(result.queue)
+                generation = playbackRequestGeneration
+                result.exhausted
+            } ?: return stopAtFolder("Could not open $name; it stays queued. Press play to retry.")
+            if (exhausted) return stopAtFolder("Queue finished.")
+        }
+        if (mutableState.value.queue.current?.isFolder != true) return true
+        return stopAtFolder("No audio in $MAX_FOLDERS_PER_ADVANCE folders in a row. Press play to keep looking.")
+    }
+
+    private suspend fun stopAtFolder(message: String): Boolean {
+        if (mutableState.value.playback.let { it.running && !it.idle }) runCatching { mpv.stop() }
+        mutableState.value = mutableState.value.copy(status = message, playbackLoading = false)
+        updateMpris()
+        return false
     }
 
     private fun refreshStreamAfterFailure(playback: MpvState) {
@@ -1627,8 +1726,11 @@ class DesktopController(
                 unavailableSourceCount += 1
                 return@map null
             }
-            runCatching { selectedSource.load(reference.nodeId) as? AudioTrack }.getOrNull()
-                ?.let { QueueEntry(it, reference.originFolderId) }
+            when (val node = runCatching { selectedSource.load(reference.nodeId) }.getOrNull()) {
+                is AudioTrack -> QueueEntry(node, reference.originFolderId)
+                is AudioFolder -> QueueEntry.folder(node)
+                else -> null
+            }
         }
         val restoration = QueueRestoration.repair(restoredEntries, stored.currentIndex)
         return DesktopStoredQueueRestoration(
@@ -1702,7 +1804,7 @@ class DesktopController(
 
     private fun handlePlaybackCompletion() {
         val state = mutableState.value
-        val track = state.queue.current?.track ?: return
+        val track = state.queue.current?.takeUnless { it.isFolder }?.track ?: return
         val mediaId = MediaIdentity.encode(track.sourceId, track.id)
         if (completionHandledFor == mediaId) return
         completionHandledFor = mediaId
@@ -1763,7 +1865,7 @@ class DesktopController(
     }
 
     private fun checkpoint(playback: MpvState, force: Boolean = false) {
-        val track = mutableState.value.queue.current?.track ?: return
+        val track = mutableState.value.queue.current?.takeUnless { it.isFolder }?.track ?: return
         // Long-form media (>= 30 min) is checkpointed about every 5 s; others keep the 30 s cadence.
         val decision = dev.fkr.properpcloud.core.model.LongFormPlaybackPolicy
             .checkpointPolicyFor(playback.durationMillis ?: track.durationMillis)
@@ -2132,6 +2234,7 @@ class DesktopController(
         const val SEARCH_DEBOUNCE_MILLIS = 200L
         const val MAX_SEARCH_FOLDERS = 1_500
         const val MAX_FOLDER_ANCESTORS = 128
+        const val MAX_FOLDERS_PER_ADVANCE = 64
         const val PLAYER_CRASH_RESTART_DELAY_MILLIS = 250L
     }
 }

@@ -106,7 +106,8 @@ class DesktopLocalFolderAudioSource(
         val node = toNodeOrNull(file) as? AudioTrack ?: error("local audio track required")
         require(node.id == trackId) { "local track identity changed" }
         return StreamHandle(
-            url = file.toURI().toString(),
+            // mpv needs file:///path; File.toURI() would yield file:/path, which it reads as a filename.
+            url = file.toPath().toUri().toString(),
             contentType = node.contentType,
         )
     }

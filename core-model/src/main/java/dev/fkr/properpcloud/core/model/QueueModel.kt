@@ -105,7 +105,19 @@ enum class DuplicatePolicy {
 data class QueueEntry(
     val track: AudioTrack,
     val originFolderId: NodeId = track.parentId,
-)
+    /**
+     * A queued folder that is not listed yet. [track] then only carries the folder's identity and
+     * name: it is never playable and must be expanded before it can become the loaded item.
+     */
+    val isFolder: Boolean = false,
+) {
+    companion object {
+        fun folder(folder: AudioFolder): QueueEntry {
+            val parentId = folder.parentId ?: folder.id
+            return QueueEntry(AudioTrack(folder.sourceId, folder.id, parentId, folder.name), parentId, isFolder = true)
+        }
+    }
+}
 
 data class PlaybackQueue(
     val generation: Long = 0,
@@ -121,6 +133,11 @@ data class PlaybackQueue(
         }
     }
 }
+
+data class ExpandedFolder(
+    val queue: PlaybackQueue,
+    val exhausted: Boolean,
+)
 
 data class QueueOmission(
     val folderId: NodeId,
@@ -166,6 +183,33 @@ object QueueReducer {
             generation = previous.generation + 1,
             entries = nextEntries,
             currentIndex = nextIndex.coerceAtMost(nextEntries.lastIndex),
+        )
+    }
+
+    /**
+     * Replaces the current folder entry with its direct contents. Entries already queued elsewhere
+     * are not repeated, so folders that lead back to each other run out instead of looping.
+     * Going [backward] selects the last inserted entry (or the one before an empty folder).
+     * [ExpandedFolder.exhausted] reports that nothing follows in the direction of travel.
+     */
+    fun expandCurrentFolder(
+        previous: PlaybackQueue,
+        contents: List<QueueEntry>,
+        backward: Boolean = false,
+    ): ExpandedFolder {
+        val index = previous.currentIndex
+        if (previous.current?.isFolder != true) return ExpandedFolder(previous, exhausted = false)
+        val seen = previous.entries.mapTo(mutableSetOf()) { it.track.sourceId to it.track.id }
+        val added = contents.filter { seen.add(it.track.sourceId to it.track.id) }
+        val entries = previous.entries.take(index) + added + previous.entries.drop(index + 1)
+        val target = when {
+            !backward -> index
+            added.isEmpty() -> index - 1
+            else -> index + added.lastIndex
+        }
+        return ExpandedFolder(
+            PlaybackQueue(previous.generation + 1, entries, target.coerceIn(-1, entries.lastIndex)),
+            exhausted = target !in entries.indices,
         )
     }
 
@@ -227,7 +271,11 @@ class FolderQueueAssembler(
     private val sortPolicy: TrackSortPolicy = TrackSortPolicy(),
     private val maxFolders: Int = 10_000,
 ) {
-    suspend fun build(folderId: NodeId, recursive: Boolean = true): QueueBuildResult {
+    /**
+     * [keepSubfolders] queues each direct subfolder as a folder entry (after the tracks) instead of
+     * listing it now; it only applies to a non-recursive build.
+     */
+    suspend fun build(folderId: NodeId, recursive: Boolean = true, keepSubfolders: Boolean = false): QueueBuildResult {
         val pending = ArrayDeque<NodeId>().apply { add(folderId) }
         val visited = linkedSetOf<NodeId>()
         val tracks = mutableListOf<QueueEntry>()
@@ -260,6 +308,8 @@ class FolderQueueAssembler(
             tracks += sorted.filterIsInstance<AudioTrack>().map { QueueEntry(it, current) }
             if (recursive) {
                 sorted.filterIsInstance<AudioFolder>().forEach { pending.addLast(it.id) }
+            } else if (keepSubfolders) {
+                tracks += sorted.filterIsInstance<AudioFolder>().map(QueueEntry::folder)
             }
         }
 

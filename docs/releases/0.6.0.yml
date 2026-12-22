@@ -1,0 +1,18 @@
+version: 0.6.0
+tag: v0.6.0
+status: candidate
+date: 2026-12-22
+base_release: v0.5.5
+objective: Add desktop row actions, right-click menu and downloads; queue subfolders lazily; fix local-folder playback.
+verification:
+  - Docker-backed desktop-app and core-model tests and Python contract tests passed.
+  - A desktop image was driven on a virtual display with host mpv and a local folder for lazy folder playback, right click and folder download.
+  - The download folder chooser was exercised against a stand-in file chooser portal.
+  - Exact-tag CI verification remains required before claiming publication.
+known_limits:
+  - Lazy folder playback and downloads with live pCloud data remain unverified.
+  - The download folder chooser remains unverified inside the Flatpak sandbox.
+  - Previously published tags are immutable.
+publication:
+  intended_tag: v0.6.0
+  policy: annotated immutable tag

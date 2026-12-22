@@ -247,6 +247,19 @@ ux:
           configurable: list actions are remappable through keybindings.json with default and vim presets
           text_entry: a focused search field keeps typing, editing and caret keys; Escape leaves it
         desktop_lists: visible scrollbar, and the keyboard selection is scrolled into view
+        desktop_library_rows:
+          inline_actions: [play_replace_queue, add_to_queue, menu]
+          context_menu: menu button and right click offer the same actions, including play_after_current and download
+        desktop_folder_queueing:
+          default: list one level; direct tracks then one folder item per subfolder
+          expansion: a folder item is replaced by its direct contents when it becomes current
+          bounds: [no_repeat_of_queued_identities, stop_after_64_consecutive_folders_without_audio]
+          failure: an unlistable folder stays queued and playback stops with a retry message
+          explicit_full_scan: remains available from the folder menu
+        desktop_download:
+          target: user-chosen directory; Flatpak uses the file chooser portal without filesystem permissions
+          rules: [mirror_folder_structure, never_overwrite, no_partial_file_under_final_name, cancellable]
+          bounds: [32_folder_levels, 10000_folders]
         desktop_tray:
           availability: only when the host reports system-tray support
           controls: [show_player, play_pause, previous, next, quit]

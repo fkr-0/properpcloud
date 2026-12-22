@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -86,7 +87,8 @@ internal fun DesktopQueueContent(
     var loadMenuOpen by remember { mutableStateOf(false) }
     Column(modifier.padding(12.dp).testTag("primary-desktop-queue")) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Queue · ${state.queue.entries.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
+            val folders = state.queue.entries.count { it.isFolder }
+            Text(if (folders == 0) "Queue · ${state.queue.entries.size}" else "Queue · ${state.queue.entries.size - folders} · $folders folders", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
             if (actions.clear != null) TextButton(onClick = { confirmClear = true }, enabled = state.queue.entries.isNotEmpty(), modifier = Modifier.testTag("desktop-queue-clear")) { Text("Clear") }
             TextButton(onClick = { saveDialogOpen = true }, enabled = state.queue.entries.isNotEmpty()) { Text("Save") }
             Box {
@@ -154,9 +156,10 @@ internal fun DesktopQueueContent(
                                     currentTrack && keyboardSelected -> "Current track and keyboard selected"
                                     currentTrack -> "Current track"
                                     keyboardSelected -> "Keyboard selected"
+                                    entry.isFolder -> "Queued folder"
                                     else -> "Queued track"
                                 }
-                                contentDescription = "Queued track ${entry.track.name}"
+                                contentDescription = "${if (entry.isFolder) "Queued folder" else "Queued track"} ${entry.track.name}"
                             }
                             .clickable { onSelected(index); actions.play(index) }.testTag("desktop-queue-item-$index"),
                     ) {
@@ -166,10 +169,14 @@ internal fun DesktopQueueContent(
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (currentTrack) Icon(Icons.Default.PlayArrow, null) else Text("${index + 1}", style = MaterialTheme.typography.labelSmall)
+                            when {
+                                entry.isFolder -> Icon(Icons.Default.Folder, null)
+                                currentTrack -> Icon(Icons.Default.PlayArrow, null)
+                                else -> Text("${index + 1}", style = MaterialTheme.typography.labelSmall)
+                            }
                             Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
                                 Text(entry.track.taggedTitle ?: entry.track.filenameStem, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                                Text(entry.track.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                Text(if (entry.isFolder) "Folder · opens when reached" else entry.track.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                                 if (currentTrack || keyboardSelected) {
                                     Text(
                                         listOfNotNull(

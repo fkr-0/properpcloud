@@ -41,7 +41,7 @@ class Phase6DesktopLocalSourceContractsTest(unittest.TestCase):
         self.assertIn("FolderQueueBuilder.sortNodes(nodes)", self.source)
         self.assertIn("FolderTagScanner.SUPPORTED_EXTENSIONS", self.source)
         self.assertIn("LinkOption.NOFOLLOW_LINKS", self.source)
-        self.assertIn("file.toURI().toString()", self.source)
+        self.assertIn("file.toPath().toUri().toString()", self.source)
         self.assertIn("runCatching { Files.probeContentType", self.source)
         self.assertIn("failedSource is DesktopLocalFolderAudioSource", self.controller)
         self.assertIn("local file handles are not temporary provider links", self.controller)

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
+### Added
+
+- Desktop library rows have play, add-to-queue and menu buttons; right-click opens the same menu, including "Play after current".
+- Desktop download of a file or folder into a chosen directory, through the file chooser portal in Flatpak.
+
+### Changed
+
+- Playing or queueing a folder on the desktop lists one level. Subfolders are queued as folder items and opened when playback reaches them.
+
+### Fixed
+
+- Desktop local-folder playback: tracks are passed to mpv as `file:///` URLs, which it can open.
+
 ## [0.5.5] - 2026-12-22
 
 ### Added
@@ -1213,7 +1228,8 @@ First testing release for the 0.4 minor line, consolidating the unpublished 0.3.
 - Live pCloud OAuth, folder UI, persisted queue/progress, and production playback flows
   are intentionally scheduled for `0.1.0`.
 
-[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.5.5...HEAD
+[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/fkr-0/properpcloud/compare/v0.5.5...v0.6.0
 [0.5.5]: https://github.com/fkr-0/properpcloud/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/fkr-0/properpcloud/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/fkr-0/properpcloud/compare/v0.5.2...v0.5.3
