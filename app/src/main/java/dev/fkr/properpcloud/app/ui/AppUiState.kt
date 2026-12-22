@@ -74,5 +74,6 @@ data class AppUiState(
     val inspectedNodeName: String? = null,
     val metadataSelection: List<AudioTrack> = emptyList(),
     val metadataEditor: MetadataEditorUiState? = null,
+    val sharing: Boolean = false,
     val message: String? = null,
 )

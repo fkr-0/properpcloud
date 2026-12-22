@@ -21,6 +21,8 @@ import dev.fkr.properpcloud.core.model.MetadataContentSource
 import dev.fkr.properpcloud.core.model.NodeId
 import dev.fkr.properpcloud.core.model.NodeInspection
 import dev.fkr.properpcloud.core.model.PreparedMetadataSource
+import dev.fkr.properpcloud.core.model.PublicLink
+import dev.fkr.properpcloud.core.model.PublicLinkSource
 import dev.fkr.properpcloud.core.model.SourceId
 import dev.fkr.properpcloud.core.model.StreamHandle
 import dev.fkr.properpcloud.core.model.StreamResolutionException
@@ -40,7 +42,8 @@ class PCloudAudioSource internal constructor(
     private val metadataTransport: PCloudMetadataTransport,
     override val id: SourceId = SourceId("pcloud"),
     private val streamTransport: PCloudStreamTransport = SdkPCloudStreamTransport(client),
-) : AudioSource, MetadataContentSource {
+    private val publicLinkTransport: PCloudPublicLinkTransport? = null,
+) : AudioSource, MetadataContentSource, PublicLinkSource {
     constructor(
         client: ApiClient,
         id: SourceId = SourceId("pcloud"),
@@ -126,6 +129,13 @@ class PCloudAudioSource internal constructor(
         }
 
         NodeInspection(fields)
+    }
+
+    override suspend fun createPublicLink(nodeId: NodeId): PublicLink = withContext(Dispatchers.IO) {
+        val parsed = PCloudNodeIds.parse(nodeId)
+        require(parsed.kind == PCloudNodeKind.FILE) { "file id required" }
+        val transport = checkNotNull(publicLinkTransport) { "public links are unavailable for this session" }
+        PublicLink(transport.createFilePublicLink(parsed.numericId))
     }
 
     override suspend fun prepareMetadataSource(
@@ -436,7 +446,11 @@ object PCloudSourceFactory {
             .apiHost(session.apiHost)
             .authenticator(authenticator)
             .create()
-        return PCloudAudioSource(client)
+        return PCloudAudioSource(
+            client = client,
+            metadataTransport = SdkPCloudMetadataTransport(client),
+            publicLinkTransport = HttpPCloudPublicLinkTransport(session),
+        )
     }
 }
 

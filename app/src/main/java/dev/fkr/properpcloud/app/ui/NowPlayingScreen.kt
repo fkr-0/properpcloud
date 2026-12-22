@@ -25,9 +25,13 @@ import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -60,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.fkr.properpcloud.core.model.LongFormPlaybackPolicy
 import dev.fkr.properpcloud.core.model.PlaybackContentMode
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -69,9 +74,44 @@ fun NowPlayingScreen(
     actions: AppActions,
     onBack: () -> Unit = { actions.selectDestination(state.playerReturnDestination) },
 ) {
+    var shareMenuOpen by remember { mutableStateOf(false) }
+    var confirmLinkShare by remember { mutableStateOf(false) }
+    val shareTarget = state.queue.current?.track
     Column(Modifier.fillMaxSize()) {
         CenterAlignedTopAppBar(
             title = { Text("Now playing") },
+            actions = {
+                if (shareTarget != null) {
+                    Box {
+                        if (state.sharing) {
+                            CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
+                        } else {
+                            IconButton(
+                                onClick = { shareMenuOpen = true },
+                                modifier = Modifier.testTag("player-share"),
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = "Share")
+                            }
+                        }
+                        DropdownMenu(expanded = shareMenuOpen, onDismissRequest = { shareMenuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Share pCloud link…") },
+                                onClick = {
+                                    shareMenuOpen = false
+                                    confirmLinkShare = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Share audio file") },
+                                onClick = {
+                                    shareMenuOpen = false
+                                    actions.shareTrack(shareTarget, ShareMode.FILE)
+                                },
+                            )
+                        }
+                    }
+                }
+            },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(
@@ -81,6 +121,25 @@ fun NowPlayingScreen(
                 }
             },
         )
+        if (confirmLinkShare && shareTarget != null) {
+            AlertDialog(
+                onDismissRequest = { confirmLinkShare = false },
+                title = { Text("Create public link?") },
+                text = {
+                    Text(
+                        "This creates a public pCloud link for “${shareTarget.name}”. Anyone who receives " +
+                            "the link can open or download the file until you remove the link in pCloud.",
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmLinkShare = false
+                        actions.shareTrack(shareTarget, ShareMode.LINK)
+                    }) { Text("Create and share") }
+                },
+                dismissButton = { TextButton(onClick = { confirmLinkShare = false }) { Text("Cancel") } },
+            )
+        }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             if (maxWidth >= 760.dp) {
                 Row(Modifier.fillMaxSize()) {
@@ -148,19 +207,19 @@ private fun PlayerDetails(state: AppUiState, actions: AppActions, modifier: Modi
         ) {
             Surface(
                 tonalElevation = 8.dp,
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.size(72.dp).clip(MaterialTheme.shapes.large).testTag("player-artwork"),
+                shape = MaterialTheme.shapes.extraLarge,
+                modifier = Modifier.size(88.dp).clip(MaterialTheme.shapes.extraLarge).testTag("player-artwork"),
             ) {
                 Box(
                     Modifier.background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center,
-                ) { BadgerCloudMark(size = 52.dp) }
+                ) { BadgerCloudMark(size = 64.dp) }
             }
             Column(Modifier.weight(1f)) {
                 Text(
                     state.playback.title.ifBlank { current.taggedTitle ?: current.filenameStem },
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -173,7 +232,7 @@ private fun PlayerDetails(state: AppUiState, actions: AppActions, modifier: Modi
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
         SeekTimeline(state, actions)
         Spacer(Modifier.height(4.dp))
         Row(
@@ -456,6 +515,13 @@ private fun SeekTimeline(state: AppUiState, actions: AppActions) {
     var draggedPosition by remember(current.id) { mutableStateOf<Long?>(null) }
     val position = (draggedPosition ?: state.playback.positionMillis).coerceIn(0, duration.coerceAtLeast(0))
 
+    if (LongFormPlaybackPolicy.isLongForm(duration)) {
+        PrecisionScrubber(
+            positionMillis = position,
+            durationMillis = duration,
+            onSeek = actions.seekTo,
+        )
+    }
     Slider(
         value = position.toFloat(),
         onValueChange = { draggedPosition = it.toLong() },

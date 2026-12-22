@@ -310,6 +310,7 @@ product:
         - observed_at
       checkpoints:
         - periodic approximately every 30 seconds while active
+        - periodic approximately every 5 seconds while active for long-form media (duration of 30 minutes or more)
         - pause
         - completed_seek
         - item_transition

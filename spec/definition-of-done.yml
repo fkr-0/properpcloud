@@ -72,7 +72,7 @@ definition_of_done:
       - Revision-compatible restore and changed-content decision are tested.
       - Completion threshold and explicit reset are tested.
       - Writes are coalesced but flushed on lifecycle boundaries.
-      - Active checkpoints are approximately 30 seconds, pause is transition-driven rather than per-tick, and effectively completed/stale positions normalize safely.
+      - Active checkpoints are approximately 30 seconds (approximately 5 seconds for media of 30 minutes or more, from both the view model and the playback service), pause is transition-driven rather than per-tick, and effectively completed/stale positions normalize safely.
       - Optional playback history is disabled by default, stable-identity-only, configurable, and hard-bounded to 500 entries.
       - Migration preserves prior progress.
     offline_cache:

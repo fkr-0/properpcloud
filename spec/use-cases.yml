@@ -337,7 +337,7 @@ use_cases:
         - service_teardown
       save_flow:
         - app: Read stable media ID, current position, duration, speed, and content revision.
-        - app: Coalesce active writes to approximately 30 seconds while preserving latest observation and force important pause/transition/lifecycle boundaries.
+        - app: Coalesce active writes to approximately 30 seconds (approximately 5 seconds for media of 30 minutes or more) while preserving latest observation and force important pause/transition/lifecycle boundaries.
         - app: Apply completion policy.
         - app: Commit progress transactionally.
         - app: Return an observable persistence job for forced lifecycle checkpoints.

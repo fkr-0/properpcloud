@@ -40,7 +40,7 @@ import dev.fkr.properpcloud.core.model.MediaNode
 import dev.fkr.properpcloud.core.model.NamedAudioPlaylist
 import dev.fkr.properpcloud.core.model.NodeId
 import dev.fkr.properpcloud.core.model.PlaybackCheckpointCursor
-import dev.fkr.properpcloud.core.model.PlaybackCheckpointPolicy
+import dev.fkr.properpcloud.core.model.LongFormPlaybackPolicy
 import dev.fkr.properpcloud.core.model.PlaybackObservation
 import dev.fkr.properpcloud.core.model.PlaybackContentMode
 import dev.fkr.properpcloud.core.model.PlayerRepeatMode
@@ -74,14 +74,19 @@ import dev.fkr.properpcloud.source.server.ServerCatalogSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainViewModel(
     application: Application,
@@ -90,6 +95,9 @@ class MainViewModel(
 ) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(AppUiState())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
+    private val shareChannel = Channel<ShareRequest>(Channel.BUFFERED)
+    val shareRequests: Flow<ShareRequest> = shareChannel.receiveAsFlow()
+    private var shareJob: Job? = null
     private var folderJob: Job? = null
     private var queueJob: Job? = null
     private var folderQueueRequest: Long = 0
@@ -100,7 +108,6 @@ class MainViewModel(
     private var playersRefreshJob: Job? = null
     private var audiobookManualChapterNavigation: dev.fkr.properpcloud.core.model.AudiobookManualNavigationIntent? = null
     private var queueMutationRevision: Long = 0
-    private val checkpointPolicy = PlaybackCheckpointPolicy()
     private var checkpointCursor = PlaybackCheckpointCursor()
     private var lastPlaybackError: String? = null
     private var metadataJob: Job? = null
@@ -1316,6 +1323,46 @@ class MainViewModel(
         }
     }
 
+    fun shareTrack(track: AudioTrack, mode: ShareMode) {
+        if (_state.value.sharing) return
+        shareJob?.cancel()
+        _state.value = _state.value.copy(sharing = true)
+        shareJob = viewModelScope.launch {
+            try {
+                val source = container.sources.source(track.sourceId)
+                    ?: error("The source for this file is not connected.")
+                val title = track.taggedTitle ?: track.filenameStem
+                when (mode) {
+                    ShareMode.LINK -> {
+                        val linkSource = source as? dev.fkr.properpcloud.core.model.PublicLinkSource
+                            ?: error("This source cannot create share links. Share the file instead.")
+                        shareChannel.send(ShareRequest.Link(title, linkSource.createPublicLink(track.id).url))
+                    }
+                    ShareMode.FILE -> {
+                        val contentSource = source as? dev.fkr.properpcloud.core.model.MetadataContentSource
+                            ?: error("This source cannot export the file for sharing.")
+                        val directory = java.io.File(getApplication<Application>().cacheDir, SHARE_CACHE_DIRECTORY)
+                        withContext(Dispatchers.IO) {
+                            directory.deleteRecursively()
+                            directory.mkdirs()
+                        }
+                        val safeName = track.name.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "audio" }
+                        val prepared = contentSource.prepareMetadataSource(track.id, java.io.File(directory, safeName))
+                        val extension = prepared.originalFilename.substringAfterLast('.', "").lowercase()
+                        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "audio/*"
+                        shareChannel.send(ShareRequest.Media(title, prepared.localFile, mime))
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.value = _state.value.copy(message = error.userMessage("Share failed"))
+            } finally {
+                _state.value = _state.value.copy(sharing = false)
+            }
+        }
+    }
+
     fun closeInspection() {
         _state.value = _state.value.copy(inspection = null, inspectedNodeName = null)
     }
@@ -1925,7 +1972,10 @@ class MainViewModel(
         force: Boolean,
         scope: CoroutineScope,
     ): Job? {
-        val decision = checkpointPolicy.evaluate(
+        // Long-form media (>= 30 min) is checkpointed about every 5 s so an unexpected power-off
+        // or process death loses seconds, not half a minute; everything else keeps the 30 s cadence.
+        val knownDuration = playback.durationMillis.takeIf { it > 0 } ?: queue.current?.track?.durationMillis
+        val decision = LongFormPlaybackPolicy.checkpointPolicyFor(knownDuration).evaluate(
             queue = queue,
             observation = PlaybackObservation(
                 mediaId = playback.mediaId,
@@ -1972,6 +2022,7 @@ class MainViewModel(
     }
 
     override fun onCleared() {
+        shareJob?.cancel()
         flushPlaybackProgress()
         folderJob?.cancel()
         queueJob?.cancel()
@@ -1995,6 +2046,7 @@ class MainViewModel(
     }
 
     private companion object {
+        const val SHARE_CACHE_DIRECTORY = "share"
         const val MAX_METADATA_BATCH_ITEMS = 20
         const val SEARCH_DEBOUNCE_MILLIS = 200L
         const val MAX_SEARCH_FOLDERS = 1_500

@@ -40,5 +40,23 @@ queue behavior. In audiobook mode:
 - all queue/tab restoration calls the existing controller with play=false. Restoration therefore
   never implies autoplay.
 
+### Long-form playback (30 minutes and longer)
+
+Any file of 30 minutes or more, in any tab, gets two extra behaviors:
+
+- progress is checkpointed about every 5 seconds (instead of 30), both by the view model and by
+  the playback service, so a crash, battery pull, or task removal loses seconds, not minutes;
+- a **Fine seek** handle appears centered above the timeline. Press and drag sideways: a
+  pitch-bend style fader spans the full display width and maps the finger from the current
+  position (center) to -10 % / +10 % of the full length. Releasing jumps there; the fader is
+  anchored at the position where the press began.
+
+## Sharing
+
+The player's Share button offers two actions: **Share pCloud link** creates a public pCloud link
+(after an explicit confirmation, because anyone with the link can access the file) and opens the
+Android share sheet; **Share audio file** downloads a hash-verified copy to the app cache and
+shares it through FileProvider. Neither stores links or signed URLs.
+
 The compact and full player expose the active player. Audiobook playback additionally exposes the
 book/chapter context, speed, resume position, end-of-chapter behavior, and sleep timer state.

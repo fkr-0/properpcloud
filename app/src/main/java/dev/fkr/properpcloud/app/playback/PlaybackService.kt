@@ -16,6 +16,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.ListenableFuture
 import dev.fkr.properpcloud.app.ProperpcloudApplication
+import dev.fkr.properpcloud.core.model.LongFormPlaybackPolicy
 import dev.fkr.properpcloud.core.model.MediaFormatRegistry
 import dev.fkr.properpcloud.core.model.MediaIdentity
 import dev.fkr.properpcloud.core.model.PlaybackFailureRecovery
@@ -35,6 +36,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -267,6 +269,9 @@ class PlaybackService : MediaSessionService() {
             object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     val mediaId = player.currentMediaItem?.mediaId ?: return
+                    if (!isPlaying && LongFormPlaybackPolicy.isLongForm(player.duration.takeIf { it > 0 })) {
+                        checkpointCurrentProgressAsync()
+                    }
                     resetReadRetryBudgetOnPlaybackStart(transientReadRetryGate, mediaId, isPlaying)
                 }
 
@@ -310,6 +315,16 @@ class PlaybackService : MediaSessionService() {
                 }
             },
         )
+        // Long-form media is checkpointed from the service as well, so the resume position survives
+        // even when the UI process/view model is gone (task removal, crash, battery pull).
+        serviceScope.launch {
+            while (isActive) {
+                delay(LongFormPlaybackPolicy.CHECKPOINT_INTERVAL_MILLIS)
+                if (player.isPlaying && LongFormPlaybackPolicy.isLongForm(player.duration.takeIf { it > 0 })) {
+                    checkpointCurrentProgressAsync()
+                }
+            }
+        }
         mediaSession = MediaSession.Builder(this, player)
             .setCallback(ResolvingSessionCallback())
             .build()

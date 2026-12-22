@@ -1126,10 +1126,11 @@ private fun PlayerBar(state: DesktopUiState, controller: DesktopController) {
                 }
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
+            val duration = state.playback.durationMillis ?: current?.durationMillis ?: 0
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.width(260.dp)) {
                     if (current != null) {
-                        Text(current.taggedTitle ?: current.filenameStem, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(current.taggedTitle ?: current.filenameStem, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
                         if (current.name != (current.taggedTitle ?: current.filenameStem)) Text(current.name, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                     }
                 }
@@ -1143,7 +1144,6 @@ private fun PlayerBar(state: DesktopUiState, controller: DesktopController) {
                 IconButton(onClick = controller::next) { Icon(Icons.Default.SkipNext, "Next") }
                 IconButton(onClick = { controller.seek(-30_000) }) { Icon(Icons.Default.KeyboardArrowLeft, "Back 30 seconds") }
                 IconButton(onClick = { controller.seek(30_000) }) { Icon(Icons.Default.KeyboardArrowRight, "Forward 30 seconds") }
-                val duration = state.playback.durationMillis ?: current?.durationMillis ?: 0
                 Slider(
                     value = state.playback.positionMillis.coerceAtMost(duration).toFloat(),
                     onValueChange = { controller.seekAbsolute(it.toLong()) },
@@ -1151,7 +1151,18 @@ private fun PlayerBar(state: DesktopUiState, controller: DesktopController) {
                     enabled = current != null,
                     modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
                 )
-                Text("${formatDuration(state.playback.positionMillis)} / ${formatDuration(duration)}", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    "${formatDuration(state.playback.positionMillis)} / ${formatDuration(duration)}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            if (current != null && dev.fkr.properpcloud.core.model.LongFormPlaybackPolicy.isLongForm(duration)) {
+                FineSeekFader(
+                    positionMillis = state.playback.positionMillis,
+                    durationMillis = duration,
+                    onSeek = controller::seekAbsolute,
+                )
             }
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1201,6 +1212,43 @@ private fun PlayerBar(state: DesktopUiState, controller: DesktopController) {
                 }
             }
         }
+    }
+}
+
+/**
+ * Pitch-bend style fine seek for long-form media: the knob rests in the centre (current position)
+ * and spans -10 % .. +10 % of the full length; releasing jumps to the target and the knob springs back.
+ */
+@Composable
+private fun FineSeekFader(positionMillis: Long, durationMillis: Long, onSeek: (Long) -> Unit) {
+    var fader by remember { mutableStateOf(0f) }
+    var anchor by remember { mutableStateOf<Long?>(null) }
+    val base = anchor ?: positionMillis
+    val target = dev.fkr.properpcloud.core.model.PrecisionSeek.targetPositionMillis(base, durationMillis, fader)
+    val span = dev.fkr.properpcloud.core.model.PrecisionSeek.spanMillis(durationMillis)
+    Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("−${formatDuration(span)}", style = MaterialTheme.typography.labelSmall)
+        Slider(
+            value = fader,
+            onValueChange = {
+                if (anchor == null) anchor = positionMillis
+                fader = it
+            },
+            onValueChangeFinished = {
+                if (anchor != null) onSeek(target)
+                anchor = null
+                fader = 0f
+            },
+            valueRange = -1f..1f,
+            modifier = Modifier.weight(1f).padding(horizontal = 12.dp).semantics {
+                contentDescription = "Fine seek, up to ${formatDuration(span)} back or forward"
+            },
+        )
+        Text(
+            if (anchor != null) "→ ${formatDuration(target)}" else "Fine seek ±10%",
+            style = MaterialTheme.typography.labelMedium,
+        )
+        Text("+${formatDuration(span)}", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 8.dp))
     }
 }
 

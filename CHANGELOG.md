@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
+### Added
+
+- Android Share button in the player: create a public pCloud link (after explicit confirmation) or share a hash-verified copy of the audio file through the Android share sheet.
+- Long-form playback for media of 30 minutes or more: progress is checkpointed about every 5 seconds (view model, playback service and desktop) instead of 30.
+- Precision "Fine seek" fader above the timeline on Android and desktop: from the current position to -10 % / +10 % of the full length, applied on release.
+
+### Changed
+
+- Larger artwork and bolder titles in the Android player; clearer time display and title in the desktop player bar.
+
+### Known limitations
+
+- Live pCloud public-link creation and the touch feel of the Android fader still require device qualification.
+
 ## [0.4.2-rc.2] - 2026-12-05
 
 ### Fixed
@@ -1157,7 +1173,8 @@ First testing release for the 0.4 minor line, consolidating the unpublished 0.3.
 - Live pCloud OAuth, folder UI, persisted queue/progress, and production playback flows
   are intentionally scheduled for `0.1.0`.
 
-[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.4.2-rc.2...HEAD
+[Unreleased]: https://github.com/fkr-0/properpcloud/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/fkr-0/properpcloud/compare/v0.4.2-rc.2...v0.5.0
 [0.4.2-rc.2]: https://github.com/fkr-0/properpcloud/compare/v0.4.2-rc.1...v0.4.2-rc.2
 [0.4.2-rc.1]: https://github.com/fkr-0/properpcloud/compare/v0.4.1-rc.5...v0.4.2-rc.1
 [0.4.1-rc.5]: https://github.com/fkr-0/properpcloud/compare/v0.4.1-rc.4...v0.4.1-rc.5

@@ -137,3 +137,17 @@ interface AudioSource {
 
     suspend fun inspect(nodeId: NodeId): NodeInspection
 }
+
+/** A provider-issued public link for a file. The URL grants access to anyone who holds it. */
+data class PublicLink(val url: String) {
+    init {
+        require(url.startsWith("https://")) { "public link must be https" }
+    }
+
+    override fun toString(): String = "PublicLink(url=<redacted>)"
+}
+
+/** Optional capability: create a public share link for a file node (a remote state change). */
+interface PublicLinkSource {
+    suspend fun createPublicLink(nodeId: NodeId): PublicLink
+}

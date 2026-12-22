@@ -13,6 +13,10 @@ import androidx.activity.viewModels
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import com.pcloud.sdk.AuthorizationActivity
 import com.pcloud.sdk.AuthorizationRequest
 import com.pcloud.sdk.AuthorizationResult
@@ -22,6 +26,7 @@ import dev.fkr.properpcloud.app.ui.AppActions
 import dev.fkr.properpcloud.app.ui.AndroidBackNavigation
 import dev.fkr.properpcloud.app.ui.MainViewModel
 import dev.fkr.properpcloud.app.ui.ProperpcloudApp
+import dev.fkr.properpcloud.app.ui.ShareRequest
 import dev.fkr.properpcloud.source.pcloud.PCloudSession
 
 internal class BackInteractionWindowCallback(
@@ -83,6 +88,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.shareRequests.collect(::launchShare)
+            }
+        }
         setContent {
             val state = viewModel.state.collectAsStateWithLifecycle().value
             ProperpcloudApp(
@@ -136,6 +146,7 @@ class MainActivity : ComponentActivity() {
                     toggleBatchCandidateField = viewModel::toggleBatchCandidateField,
                     stageBatchMetadata = viewModel::stageBatchMetadata,
                     shareMetadataArtifact = ::shareMetadataArtifact,
+                    shareTrack = viewModel::shareTrack,
                     signInWithPCloudPassword = viewModel::signInWithPCloudPassword,
                     updateClientId = viewModel::updateClientId,
                     openPCloudDeveloperConsole = ::openPCloudDeveloperConsole,
@@ -204,6 +215,23 @@ class MainActivity : ComponentActivity() {
                 "https://docs.pcloud.com/my_apps/".toUri(),
             ),
         )
+    }
+
+    private fun launchShare(request: ShareRequest) {
+        val sendIntent = when (request) {
+            is ShareRequest.Link -> Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, request.title)
+                putExtra(Intent.EXTRA_TEXT, request.url)
+            }
+            is ShareRequest.Media -> Intent(Intent.ACTION_SEND).apply {
+                type = request.mimeType
+                putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(this@MainActivity, "$packageName.files", request.file))
+                putExtra(Intent.EXTRA_TITLE, request.title)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        startActivity(Intent.createChooser(sendIntent, "Share ${request.title}"))
     }
 
     private fun shareMetadataArtifact() {

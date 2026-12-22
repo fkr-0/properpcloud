@@ -1405,4 +1405,5 @@ data class AppActions(
     val cycleRepeatMode: () -> Unit,
     val setSleepTimer: (Int?) -> Unit,
     val navigateBack: (() -> Unit)? = null,
+    val shareTrack: (AudioTrack, ShareMode) -> Unit = { _, _ -> },
 )

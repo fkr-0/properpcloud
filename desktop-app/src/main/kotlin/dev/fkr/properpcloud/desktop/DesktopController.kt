@@ -23,7 +23,6 @@ import dev.fkr.properpcloud.core.model.MediaIdentity
 import dev.fkr.properpcloud.core.model.NamedAudioPlaylist
 import dev.fkr.properpcloud.core.model.NodeId
 import dev.fkr.properpcloud.core.model.PlaybackCheckpointCursor
-import dev.fkr.properpcloud.core.model.PlaybackCheckpointPolicy
 import dev.fkr.properpcloud.core.model.PlaybackObservation
 import dev.fkr.properpcloud.core.model.PlaybackProgress
 import dev.fkr.properpcloud.core.model.PlaybackQueue
@@ -221,7 +220,6 @@ class DesktopController(
     private var mpris: MprisService? = null
     private var sleepMonitor: LogindSleepMonitor? = null
     private val sleepTransitionPolicy = SleepTransitionPolicy()
-    private val checkpointPolicy = PlaybackCheckpointPolicy()
     private val streamRetryGate = SignedLinkRetryGate()
     private var checkpointCursor = PlaybackCheckpointCursor()
     private var streamRefreshJob: Job? = null
@@ -1737,7 +1735,10 @@ class DesktopController(
 
     private fun checkpoint(playback: MpvState, force: Boolean = false) {
         val track = mutableState.value.queue.current?.track ?: return
-        val decision = checkpointPolicy.evaluate(
+        // Long-form media (>= 30 min) is checkpointed about every 5 s; others keep the 30 s cadence.
+        val decision = dev.fkr.properpcloud.core.model.LongFormPlaybackPolicy
+            .checkpointPolicyFor(playback.durationMillis ?: track.durationMillis)
+            .evaluate(
             queue = mutableState.value.queue,
             observation = PlaybackObservation(
                 mediaId = MediaIdentity.encode(track.sourceId, track.id),

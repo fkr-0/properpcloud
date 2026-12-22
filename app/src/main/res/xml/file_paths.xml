@@ -3,4 +3,7 @@
     <files-path
         name="metadata_exports"
         path="metadata-exports/" />
+    <cache-path
+        name="share"
+        path="share/" />
 </paths>
